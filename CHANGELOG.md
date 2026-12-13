@@ -1,3 +1,9 @@
+## Linux 0.7.1
+
+- Play compatible standalone games, including Dolphin, in the OMNIS window on X11 and XWayland. Native emulator prompts can still appear separately. Split-screen placement takes priority.
+- Find Wii and GameCube covers by disc ID and clean up NKit titles in existing libraries. More systems use Libretro artwork. Choose cover works for every system.
+- Import file now copies supported single-file games into OMNIS by default and verifies the copy. Existing games and folder scans stay linked until you select **Copy to OMNIS**. Keep the original until the game details say **Stored in OMNIS**.
+
 ## Linux 0.7.0
 
 - New Home with a horizontal cover shelf, game artwork, search, settings sidebar and contextual menus in desktop and console modes.

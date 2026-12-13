@@ -48,7 +48,8 @@ def locate(system, root=None):
 
 
 def folder(root, g):
-    key = hashlib.sha256((g["system"] + "\0" + g["path"]).encode()).hexdigest()[:24]
+    original = g.get("source", g["path"])
+    key = hashlib.sha256((g["system"] + "\0" + original).encode()).hexdigest()[:24]
     return root / "sessions" / key
 
 

@@ -31,6 +31,10 @@ class Window(QWebEngineView):
             if not self.console.surface.paused and not self.console.surface.closing:
                 self.console.session("pause")
             event.ignore()
+        elif self.console.hosted and self.console.host_helper:
+            if self.console.host_helper.poll() is None:
+                self.console.host_helper.send_signal(signal.SIGUSR1)
+            event.ignore()
         elif self.console.blocked():
             self.page().runJavaScript(
                 "toast('Close the running game or wait for setup to finish.')"
@@ -64,7 +68,12 @@ def desktop_icon(app):
 
 
 def run(server, console, url, fullscreen):
-    if os.getenv("WAYLAND_DISPLAY"):
+    if (
+        os.getenv("DISPLAY")
+        and managed.preferences(console.lib.db.get("playback"))["embedded"]
+    ):
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb;wayland")
+    elif os.getenv("WAYLAND_DISPLAY"):
         # A native Wayland Qt session exposes physical connector names.
         os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
     app = QApplication(["OMNIS"])
@@ -109,6 +118,8 @@ def run(server, console, url, fullscreen):
     current_mode = console.window_mode
 
     def update_displays():
+        if app.platformName() == "xcb":
+            console.host_id = int(view.winId())
         screens = []
         for screen in app.screens():
             rect = screen.geometry()
@@ -353,6 +364,9 @@ class Player(QWidget):
 
     def tick(self):
         c = self.console
+        if c.hosted:
+            self.timer.setInterval(120)
+            return
         current = c.surface
         pads = list(self.sdl.poll()) if self.sdl else []
         if not current or current.paused or current.closing:

@@ -3,6 +3,7 @@
 
 import argparse, contextlib, json, os, secrets, shutil, signal, subprocess, sys, threading, time, uuid
 from pathlib import Path
+import hashlib, tempfile, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from engines import (
@@ -27,6 +28,57 @@ import platforms as play_settings
 from platforms import companions
 
 
+def can_copy(path):
+    p = Path(path)
+    if p.suffix.lower() in {
+        ".cue",
+        ".gdi",
+        ".m3u",
+        ".rpx",
+        ".bin",
+        ".xex",
+        ".xbe",
+        ".pkg",
+    }:
+        return False
+    if re.search(r"\.part\d+\.iso$", p.name, re.I):
+        return False
+    if p.suffix.lower() == ".wbfs" and any(
+        p.with_suffix(ext).exists() for ext in (".wbf1", ".WBF1")
+    ):
+        return False
+    return True
+
+
+def verified_copy(source, destination, job):
+    with source.open("rb") as stream, destination.open("xb") as out:
+        before = os.fstat(stream.fileno())
+        total = before.st_size
+        if not total or total > shutil.disk_usage(destination.parent).free:
+            raise ValueError("Check file size and free space in OMNIS storage.")
+        expected = hashlib.sha256()
+        while chunk := stream.read(4 * 1024**2):
+            expected.update(chunk)
+            out.write(chunk)
+            job["message"] = f"Copying game · {out.tell() * 100 // total}%"
+        out.flush()
+        os.fsync(out.fileno())
+    job["message"] = "Verifying copy…"
+    actual = hashlib.sha256()
+    with destination.open("rb") as stream:
+        while chunk := stream.read(4 * 1024**2):
+            actual.update(chunk)
+    after = source.stat()
+    if (
+        before.st_mtime_ns != after.st_mtime_ns
+        or before.st_size != after.st_size
+        or not os.path.samestat(before, after)
+        or actual.digest() != expected.digest()
+    ):
+        raise ValueError("Copy verification failed. Keep the original and retry.")
+    return [after.st_size, after.st_mtime_ns]
+
+
 class Library:
     def __init__(self, path):
         self.path = Path(path)
@@ -39,6 +91,11 @@ class Library:
             else {"games": [], "overrides": {}}
         )
         self.index = {(g["path"], g["system"]): g for g in self.db["games"]}
+        for g in self.db["games"]:
+            if g.get("source"):
+                self.index[g["source"], g["system"]] = g
+            if g["name"] == Path(g["path"]).stem.replace("_", " "):
+                g["name"] = downloads.game_title(g["path"]).replace("_", " ")
         self.db.setdefault("review", [])
         self.db.setdefault("ignored", [])
 
@@ -61,10 +118,20 @@ class Library:
             raise ValueError("File extension not supported by this console adapter.")
         existing = self.index.get((str(p), s))
         if existing:
+            if existing.get("source") == str(p):
+                stats = p.stat()
+                if existing.get("source_stat") != [stats.st_size, stats.st_mtime_ns]:
+                    raise ValueError(
+                        "The original file has changed. Import it under a new filename."
+                    )
+                if not Path(existing["path"]).is_file():
+                    raise ValueError(
+                        "The stored file is missing. Keep your original and restore the stored copy."
+                    )
             return existing, False
         g = {
             "id": uuid.uuid4().hex,
-            "name": p.stem.replace("_", " "),
+            "name": downloads.game_title(p).replace("_", " "),
             "path": str(p),
             "system": s,
             "favorite": False,
@@ -121,7 +188,7 @@ class Library:
             if seen > 10000:
                 break
         review = {r["path"]: r for r in self.db["review"]}
-        known = {g["path"] for g in self.db["games"]}
+        known = {path for path, _ in self.index}
         for f in files:
             if f in hidden or str(f) in known or str(f) in self.db["ignored"]:
                 continue
@@ -166,6 +233,9 @@ class Console:
         self.displays = []
         self.layout_patch = None
         self.window_placement = None
+        self.host_id = None
+        self.host_helper = None
+        self.hosted = False
         self.play_hint = ""
         self.install_key = None
         self.job = {}
@@ -174,7 +244,87 @@ class Console:
         self.inbox = Path.home() / "Games" / "OmniPlay"
         self.inbox.mkdir(parents=True, exist_ok=True)
 
+    def store_game(self, gid):
+        """Publish the new path only after reading back the complete file."""
+        with self.lock:
+            game = self.lib.game(gid)
+            if not game:
+                raise ValueError("Game not found.")
+            if game.get("source"):
+                if not Path(game["path"]).is_file():
+                    raise ValueError("Stored game is missing. Keep your original file.")
+                return
+            if (
+                self.active == gid
+                or self.job.get("running")
+                or self.uninstall_mode
+                or (
+                    self.updates.asset
+                    and self.updates.info["phase"] in ("working", "restart")
+                )
+            ):
+                raise ValueError(
+                    "Close the game and let the current task finish first."
+                )
+            source = Path(game["path"])
+            if not can_copy(source) or not source.is_file():
+                raise ValueError(
+                    "Keep the original game and its companion files together."
+                )
+            self.job = {"running": True, "copying": gid, "message": "Preparing copy…"}
+        try:
+            base = self.lib.path / "games" / game["system"]
+            base.mkdir(parents=True, exist_ok=True, mode=0o700)
+            folder = Path(tempfile.mkdtemp(dir=base, prefix="game-"))
+            try:
+                target = folder / source.name
+                source_stat = verified_copy(source, target, self.job)
+                for ext in (
+                    ".png",
+                    ".jpg",
+                    ".webp",
+                    ".hero.jpg",
+                    ".hero.png",
+                    ".hero.webp",
+                    ".sav",
+                    ".srm",
+                    ".dsv",
+                ):
+                    side = source.with_suffix(ext)
+                    if (
+                        side.is_file()
+                        and not side.is_symlink()
+                        and side.stat().st_size <= 32 * 1024**2
+                    ):
+                        verified_copy(side, target.with_suffix(ext), self.job)
+                with self.lock:
+                    game.update(
+                        source=str(source), source_stat=source_stat, path=str(target)
+                    )
+                    try:
+                        self.lib.save()
+                    except Exception:
+                        game["path"] = game.pop("source")
+                        game.pop("source_stat")
+                        raise
+                    self.lib.index[str(target), game["system"]] = game
+            except Exception:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+        finally:
+            with self.lock:
+                self.job = {}
+
     def cover(self, game):
+        custom = self.lib.path / "covers" / (game["id"] + ".custom")
+        if custom.is_file():
+            data = custom.read_bytes()
+            mime = (
+                "image/png"
+                if data.startswith(b"\x89PNG")
+                else "image/jpeg" if data.startswith(b"\xff\xd8") else "image/webp"
+            )
+            return 200, data, mime
         for ext, mime in (
             (".png", "image/png"),
             (".jpg", "image/jpeg"),
@@ -197,20 +347,26 @@ class Console:
             return 204, b"", "application/octet-stream"
         if gid not in self.cover_jobs and self.cover_in_flight < 3:
             self.cover_in_flight += 1
-            self.cover_jobs[gid] = "loading"
+            request = game.copy()
+            self.cover_jobs[gid] = request
 
             def fetch():
                 try:
-                    data = downloads.fetch_cover(game)
+                    data = downloads.fetch_cover(request)
                     with self.lock:
-                        if data and not self.uninstall_mode:
+                        if (
+                            data
+                            and not self.uninstall_mode
+                            and self.cover_jobs.get(gid) is request
+                        ):
                             downloads.save_cover(cache, data)
                 except (OSError, ValueError):
                     pass
                 finally:
                     with self.lock:
                         self.cover_in_flight -= 1
-                        self.cover_jobs[gid] = "done"
+                        if self.cover_jobs.get(gid) is request:
+                            self.cover_jobs[gid] = "done"
 
             threading.Thread(target=fetch, daemon=True).start()
         return 202, b"", "application/octet-stream"
@@ -267,6 +423,16 @@ class Console:
         return "managed" if g["system"] in available else "standalone"
 
     def reap(self):
+        if self.host_helper:
+            pipe = self.host_helper.stdout
+            events = pipe.read()
+            if events:
+                self.hosted = events.splitlines()[-1] == b"attached"
+            if self.host_helper.poll() is not None:
+                self.hosted = False
+                pipe.close()
+                self.host_helper = None
+                self.play_hint = "Using the emulator window. See Last game log."
         if self.window_placement and self.window_placement.poll() is not None:
             if self.window_placement.returncode:
                 self.play_hint = (
@@ -274,6 +440,12 @@ class Console:
                 )
             self.window_placement = None
         if self.proc and self.proc.poll() is not None:
+            if self.host_helper:
+                self.host_helper.terminate()
+                self.host_helper.wait()
+                self.host_helper.stdout.close()
+                self.host_helper = None
+            self.hosted = False
             if self.window_placement:
                 with contextlib.suppress(ProcessLookupError):
                     self.window_placement.terminate()
@@ -319,6 +491,7 @@ class Console:
             displays=self.displays,
             window_mode=self.window_mode,
             integrated=bool(self.surface),
+            hosted=self.hosted,
             paused=bool(self.surface and self.surface.paused),
             closing=bool(self.surface and self.surface.closing),
             play_hint=self.play_hint,
@@ -350,6 +523,10 @@ class Console:
             games.append(
                 dict(
                     g,
+                    copyable=can_copy(g["path"]),
+                    missing_copy=bool(
+                        g.get("source") and not Path(g["path"]).is_file()
+                    ),
                     route=route,
                     backup=route == "managed"
                     and (managed.folder(self.lib.path, g) / "previous.auto").is_file(),
@@ -409,6 +586,8 @@ class Console:
 
     def play(self, gid, cold=False):
         self.reap()
+        if self.job.get("copying") == gid:
+            raise ValueError("Wait for the game copy to finish.")
         if self.active:
             raise ValueError(
                 "A game is already running. Save and exit it before launching another."
@@ -443,8 +622,9 @@ class Console:
         surface = None
         extra = {}
         self.play_hint = ""
+        prefs = managed.preferences(self.lib.db.get("playback"))
+        host = self.host_id if prefs["embedded"] else None
         if self.managed:
-            prefs = managed.preferences(self.lib.db.get("playback"))
             core = managed.locate(g["system"], self.lib.path)
             if not core:
                 raise ValueError("Install the original core to access this game.")
@@ -467,7 +647,7 @@ class Console:
                 g,
                 self.lib.db.get("profile", "sharp"),
                 cold,
-                fullscreen=not embed and self.window_mode == "console",
+                fullscreen=not (embed or host) and self.window_mode == "console",
                 prefs=prefs,
                 embedded=embed,
             )
@@ -495,7 +675,7 @@ class Console:
                 self.lib.path,
                 self.private_apps(),
             )
-        if self.window_mode == "desktop":
+        if self.window_mode == "desktop" or host:
             game_args = ENGINES[key][3] if not self.managed else []
             if game_args and "-f" in game_args:
                 cmd.remove("-f")
@@ -524,12 +704,30 @@ class Console:
                 options,
                 self.displays,
                 self.lib.path,
-                self.window_mode == "console",
+                self.window_mode == "console" and not host,
             )
             if rectangles and mode == "native":
                 env = {**os.environ, "QT_QPA_PLATFORM": "xcb"}
         if surface:
             env = {**(env or os.environ), **surface.env}
+        elif host and not rectangles:
+            if cmd[0] == "flatpak":
+                cmd[2:2] = [
+                    "--socket=x11",
+                    "--env=QT_QPA_PLATFORM=xcb",
+                    "--env=SDL_VIDEODRIVER=x11",
+                    "--env=GDK_BACKEND=x11",
+                ]
+            else:
+                env = {
+                    **(env or os.environ),
+                    "QT_QPA_PLATFORM": "xcb",
+                    "SDL_VIDEODRIVER": "x11",
+                    "GDK_BACKEND": "x11",
+                }
+            for flag in ("-fullscreen", "-full-screen"):
+                if flag in cmd:
+                    cmd.remove(flag)
         try:
             with (self.lib.path / "game.log").open("w") as log:
                 print(repr(cmd), file=log, flush=True)
@@ -551,6 +749,24 @@ class Console:
             raise
         self.surface = surface
         self.layout_patch = patch
+        if host and not surface and not rectangles:
+            with (self.lib.path / "game.log").open("a") as log:
+                try:
+                    self.host_helper = subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(ROOT / "devices.py"),
+                            "host",
+                            str(self.proc.pid),
+                            str(host),
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=log,
+                        bufsize=0,
+                    )
+                    os.set_blocking(self.host_helper.stdout.fileno(), False)
+                except OSError:
+                    self.play_hint = "Using the emulator window."
         if rectangles:
             with (self.lib.path / "game.log").open("a") as log:
                 try:
@@ -753,6 +969,9 @@ def handler(console, token):
                     return self.reply(200, browse(d))
                 if path == "/api/bluetooth":
                     return self.reply(200, bluetooth(d))
+                if path == "/api/store":
+                    console.store_game(d["id"])
+                    return self.reply(200, {"stored": True})
                 with console.lock:
                     lib = console.lib
                     console.reap()
@@ -763,7 +982,24 @@ def handler(console, token):
                         and console.updates.asset
                     ):
                         raise ValueError("Update in progress.")
-                    if path == "/api/import":
+                    if path == "/api/set-cover":
+                        game = lib.game(d["id"])
+                        if not game:
+                            raise ValueError("Game not found.")
+                        image = Path(d["path"]).expanduser()
+                        if not image.is_file() or image.stat().st_size > 5 * 1024**2:
+                            raise ValueError("Choose a cover under 5 MiB.")
+                        with image.open("rb") as stream:
+                            data = stream.read(5 * 1024**2 + 1)
+                        if len(data) > 5 * 1024**2 or not (
+                            data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+                            or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+                        ):
+                            raise ValueError("Choose a PNG, JPEG or WebP cover.")
+                        downloads.save_cover(
+                            lib.path / "covers" / (game["id"] + ".custom"), data
+                        )
+                    elif path == "/api/import":
                         g, new = lib.add(d["path"], d.get("system", "auto"))
                         result = {"game": g, "added": new}
                     elif path == "/api/scan":
@@ -908,9 +1144,16 @@ def handler(console, token):
                             if not name or len(name) > 200:
                                 raise ValueError("Name must be 1–200 characters")
                             g["name"] = name
+                            console.cover_jobs.pop(g["id"], None)
                         else:
-                            if console.active == g["id"]:
+                            if (
+                                console.active == g["id"]
+                                or console.job.get("copying") == g["id"]
+                            ):
                                 raise ValueError("Exit the game first.")
+                            if g.get("source"):
+                                lib.index.pop((g["source"], g["system"]), None)
+                                lib.db["ignored"].append(g["source"])
                             lib.db["ignored"].append(g["path"])
                             lib.db["games"].remove(g)
                             lib.index.pop((g["path"], g["system"]), None)

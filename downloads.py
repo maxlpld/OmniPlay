@@ -111,17 +111,40 @@ BOXART_SYSTEMS = {
     "psp": "Sony_-_PlayStation_Portable",
     "genesis": "Sega_-_Mega_Drive_-_Genesis",
     "dreamcast": "Sega_-_Dreamcast",
+    "wiiu": "Nintendo_-_Wii_U",
+    "ps2": "Sony_-_PlayStation_2",
+    "ps3": "Sony_-_PlayStation_3",
+    "ps4": "Sony_-_PlayStation_4",
+    "vita": "Sony_-_PlayStation_Vita",
+    "xbox": "Microsoft_-_Xbox",
+    "x360": "Microsoft_-_Xbox_360",
+    "saturn": "Sega_-_Saturn",
+    "segacd": "Sega_-_Mega-CD_-_Sega_CD",
+    "gg": "Sega_-_Game_Gear",
+    "sms": "Sega_-_Master_System_-_Mark_III",
+    "pce": "NEC_-_PC_Engine_-_TurboGrafx_16",
+    "lynx": "Atari_-_Lynx",
+    "a2600": "Atari_-_2600",
 }
+
+
+def game_title(path):
+    return re.sub(r"\.nkit$", "", Path(path).stem, flags=re.I)
 
 
 def cover_names(game):
     from pathlib import Path
     import unicodedata, re
 
-    title = unicodedata.normalize("NFKD", Path(game["path"]).stem)
+    title = game_title(game["path"])
+    if game.get("name") and game["name"] != title.replace("_", " "):
+        title = game["name"]
+    title = unicodedata.normalize("NFKD", title)
     title = "".join(c for c in title if not unicodedata.combining(c))
     title = re.sub(r"[&*/:`<>?\\|]", "_", title).strip()
-    simplified = re.sub(r"\s*\((?:Rev [^)]+|v\d[^)]*)\)$", "", title, flags=re.I)
+    simplified = re.sub(
+        r"(\s*\((?:Rev [^)]+|v\d[^)]*|Disc \d+)\))+$", "", title, flags=re.I
+    )
     names = [title, simplified]
     if "(" not in simplified:
         names.extend(
@@ -130,26 +153,48 @@ def cover_names(game):
     return list(dict.fromkeys(names))
 
 
-def fetch_cover(game):
+def cover_urls(game):
     from urllib.parse import quote
-    from urllib.request import Request, urlopen
-    from urllib.error import HTTPError
 
+    if game["system"] in ("gc", "wii"):
+        try:
+            with Path(game["path"]).open("rb") as stream:
+                header = stream.read(32)
+        except OSError:
+            header = b""
+        if (
+            header[24:28] == bytes.fromhex("5d1c9ea3")
+            or header[28:32] == bytes.fromhex("c2339f3d")
+        ) and re.fullmatch(b"[A-Z0-9]{6}", header[:6]):
+            code = header[:6].decode("ascii")
+            region = {
+                "E": "US",
+                "J": "JA",
+                "K": "KO",
+                "F": "FR",
+                "D": "DE",
+                "S": "ES",
+                "I": "IT",
+            }.get(code[3], "EN")
+            yield f"https://art.gametdb.com/wii/cover/{region}/{code}.png"
     system = BOXART_SYSTEMS.get(game["system"])
-    if not system:
-        return None
-    for name in cover_names(game):
-        filename = quote(name + ".png", safe="")
-        url = f"https://raw.githubusercontent.com/libretro-thumbnails/{system}/master/Named_Boxarts/{filename}"
+    if system:
+        for name in cover_names(game):
+            filename = quote(name + ".png", safe="")
+            yield f"https://raw.githubusercontent.com/libretro-thumbnails/{system}/master/Named_Boxarts/{filename}"
+
+
+def fetch_cover(game):
+    from urllib.request import Request, urlopen
+
+    for url in cover_urls(game):
         try:
             with urlopen(
                 Request(url, headers={"User-Agent": "OmniPlay"}), timeout=5
             ) as response:
                 data = response.read(5 * 1024**2 + 1)
-        except HTTPError as error:
-            if error.code == 404:
-                continue
-            raise
+        except (OSError, http.client.HTTPException):
+            continue
         if len(data) > 5 * 1024**2 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
             continue
         return data

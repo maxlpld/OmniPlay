@@ -42,6 +42,56 @@ class Core(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.lib.add(p, "gba")
 
+    def test_existing_copy_preserves_resume_and_can_lose_original(self):
+        import managed
+
+        game, _ = self.lib.add(self.rom)
+        game["favorite"] = True
+        states = managed.folder(self.lib.path, game) / "states"
+        states.mkdir(parents=True)
+        (states / (self.rom.stem + ".state.auto")).write_bytes(b"saved")
+        self.console.store_game(game["id"])
+        self.assertFalse(self.lib.add(self.rom)[1])
+        self.assertEqual(self.lib.scan(self.root, "auto")["added"], 0)
+        self.rom.unlink()
+        reopened = Library(self.lib.path).game(game["id"])
+        self.assertEqual(Path(reopened["path"]).read_bytes(), b"placeholder")
+        self.assertTrue(reopened["favorite"])
+        self.assertTrue(managed.checkpoint(self.lib.path, reopened))
+
+    def test_failed_copy_retains_link(self):
+        game, _ = self.lib.add(self.rom)
+        with patch.object(self.lib, "save", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.console.store_game(game["id"])
+        self.assertEqual(game["path"], str(self.rom))
+        self.assertNotIn("source", game)
+        self.assertFalse(self.console.job)
+        self.assertFalse(list((self.lib.path / "games").rglob("*.gba")))
+
+    def test_multipart_stays_linked(self):
+        disc = self.root / "Game.wbfs"
+        disc.write_bytes(b"first")
+        disc.with_suffix(".wbf1").write_bytes(b"second")
+        game, _ = self.lib.add(disc)
+        with self.assertRaises(ValueError):
+            self.console.store_game(game["id"])
+
+    def test_wii_nkit_legacy_title_and_cover(self):
+        from downloads import cover_urls
+
+        image = self.root / "Wii Sports (USA) (Rev 1).nkit.iso"
+        image.write_bytes(b"RSPE01" + bytes(18) + bytes.fromhex("5d1c9ea3"))
+        game, _ = self.lib.add(image)
+        game["name"] = image.stem
+        self.lib.save()
+        game = Library(self.lib.path).game(game["id"])
+        self.assertEqual(game["system"], "wii")
+        self.assertEqual(game["name"], "Wii Sports (USA) (Rev 1)")
+        urls = list(cover_urls(game))
+        self.assertTrue(urls[0].endswith("/US/RSPE01.png"))
+        self.assertTrue(urls[-1].endswith("/Wii%20Sports%20%28USA%29.png"))
+
     def test_scan(self):
         (self.root / "disc.iso").touch()
         (self.root / "foo.nds").touch()

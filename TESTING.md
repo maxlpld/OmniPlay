@@ -1,3 +1,9 @@
+# Linux 0.7.1
+
+The browser smoke test covers both the default copy and a linked game copied later. It removes the test originals before launch. The unit suite also checks preservation of the session path, failed copy rollback, split WBFS and an existing NKit entry.
+
+The window test used an Xvfb desktop with Fluxbox, native Dolphin 2503, an idle PowerPC test program and simulated input hotplug. Verified the OpenGL window was a child of OMNIS, followed resizing, received keyboard focus and exited after the stop confirmation. Physical Wii hardware, commercial gameplay, Flatpak on GNOME and XWayland need separate testing.
+
 # Linux 0.7.0
 
 Run `python3 tests/qt_window.py` and `python3 tests/qt_playback.py` with PyQt6 WebEngine, QtTest, SDL2, RetroArch and the mGBA core. Use `python3 tests/qt_playback.py /path/to/your/homebrew.nds` for DeSmuME. Use an ordinary desktop or QT_QPA_PLATFORM=offscreen. Source checkouts need a C compiler and libc headers.

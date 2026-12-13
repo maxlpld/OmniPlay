@@ -33,6 +33,11 @@ with tempfile.TemporaryDirectory() as work:
         for i in [0, 1, 0]:
             g = games[i]
             prior = checkpoint(lib.path, g)
+            if prior:
+                original = Path(g["path"])
+                c.store_game(g["id"])
+                original.unlink()
+                assert checkpoint(lib.path, g) == prior
             c.play(g["id"])
             c.proc.wait(timeout=12)
             c.reap()

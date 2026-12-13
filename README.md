@@ -51,9 +51,9 @@ OMNIS starts in a desktop window. **F11** toggles console mode. Use the arrow ke
 - **Settings → Keyboard** has QWERTY, AZERTY and QWERTZ presets. Select a control and press a key to customize it. Assigning a key already in use swaps the two controls. The keyboard stays active with controllers attached. Up to four SDL controllers can provide input when the core and game support multiplayer.
 - **Settings → Gameplay → Performance** places FPS in any corner. Select **FPS + frame time** for average milliseconds per emulated frame. This measures core iterations over the last second. The panel and monitor can refresh at different rates.
 - **Nintendo DS** uses JIT where available and native internal resolution. Choose Compatibility for games that have problems with JIT. Audio starts at 80 ms. Try 96 or 128 ms for crackling, or 48 or 64 ms for delayed sound. Processor and buffer changes apply at next launch. Tap the lower screen directly or use I/J/K/L and Space by default.
-- **Standalone emulators and other cores** open their own windows and control their own menus and input. This includes standalone melonDS for split displays, Azahar, Dolphin and PCSX2. Already played games keep their engine and save path. If your DS game uses standalone melonDS, choose **… → Use RetroArch** when DeSmuME is installed to use the in-window player. These two engines keep separate saves.
+- **Standalone emulators and other cores** use their own menus and controls. With **Play inside OMNIS** on, the launcher requests X11 or XWayland and attaches a compatible game window to OMNIS. This includes Dolphin. The emulator window may briefly appear during launch. Close the window to request a normal emulator exit. Confirm any prompts. Pure Wayland sessions, unsupported window managers, dialogs and dedicated TV layouts can use separate windows. Restart after changing the setting to switch display backends. If your DS game uses standalone melonDS, choose **… → Use RetroArch** when DeSmuME is installed to use the native player. These two engines keep separate saves.
 
-OMNIS looks up covers in [Libretro's public collection](https://github.com/libretro/libretro-thumbnails) by platform and filename and caches them. Home fits each cover to its proportions. For custom artwork next to `Example.nds`, use `Example.png` for the cover and `Example.hero.jpg` for a wide background. PNG, JPG and WebP work for both. The respective limits are 5 and 12 MiB.
+For recognized Wii and GameCube headers, OMNIS first looks up the disc ID on GameTDB. For supported platforms it also searches [Libretro's public collection](https://github.com/libretro/libretro-thumbnails) by console and title. OMNIS caches matches. Choose **Library → game → Choose cover** to save a PNG, JPEG or WebP for any game. For artwork next to `Example.nds`, use `Example.png` for the cover and `Example.hero.jpg` for a wide background. The respective limits are 5 and 12 MiB.
 
 ## Engine storage
 
@@ -68,8 +68,7 @@ application menu. Existing system packages remain available for legacy game
 profiles. To move to the private engine setup, rerun the install command for
 RetroArch and choose **Settings → Engines → Set up engines** for standalone engines.
 OMNIS copies existing Flatpak profiles when it first installs the private
-version. Standalone engines still own their game windows and any required
-firmware, BIOS or first-run setup.
+version. Standalone engines manage their firmware, BIOS and first-run setup.
 
 ## Uninstall
 
@@ -111,6 +110,9 @@ The installer pins the Flathub remote signing key digest and uses Flatpak GPG ve
 4. Check for **Resume**, open another game, then resume Beacon. An existing auto-state file enables Resume. A changed file triggers a save notice. Only the core can verify whether loading succeeds. Inspect Settings → System → Last game log if a state is rejected.
 
 ## Add games
+
+- **Import file** defaults to copying supported single-file games into `~/.local/share/omniplay/games/`. For a previous import, close the game and use **Library → game → Copy to OMNIS**. OMNIS reads back the copy, compares SHA-256 hashes and switches the existing entry to the stored file. The game keeps its library ID, play history and original RetroArch session directory. A failed copy leaves the entry linked.
+- **Stored in OMNIS** means you can delete the original single game file. Keep any unrelated save files or accessories. **Linked** means the original path is required. Folder scans, playlists, split images and games that rely on folders should stay together. The uninstall option **Remove all OMNIS data** includes stored copies.
 
 - Place files in ~/Games/OmniPlay for scanning at console startup or choose Import → Scan inbox. Other folders and removable drives can be scanned in place. Maintain stable mount paths. Removing an entry keeps the original game and saves, and skips its path on future scans. Reimport the file explicitly to undo that choice.
 - Use subfolders named ps1, ps2, gc, wii, xbox, x360, switch or switch2 for ambiguous formats. The scanner checks known extensions, selected disc headers, directory layouts and folder names. Automatic classification is a hint, not integrity or compatibility verification. An individual ambiguous file requires a console selection. Folder scans offer Review. Scans stop at 10,000 files. Split larger collections. Keep CUE/BIN and GDI tracks together. ZIP, 7z and RAR need manual extraction.

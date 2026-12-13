@@ -1,6 +1,6 @@
 """In-console controls for Linux displays, controllers and game folders."""
 
-import re, subprocess, os, sys, time
+import re, subprocess, os, sys, time, signal
 from ctypes import (
     CDLL,
     CFUNCTYPE,
@@ -11,6 +11,7 @@ from ctypes import (
     c_int,
     c_long,
     c_ubyte,
+    c_uint,
     c_ulong,
     c_void_p,
     byref,
@@ -29,10 +30,11 @@ def browse(d):
             if f.name.startswith("."):
                 continue
             folder = f.is_dir()
-            if folder or (
-                f.is_file()
-                and (os.access(f, os.X_OK) if d.get("exe") else candidates(f))
-            ):
+            if d.get("art"):
+                accepted = f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+            else:
+                accepted = os.access(f, os.X_OK) if d.get("exe") else candidates(f)
+            if folder or (f.is_file() and accepted):
                 entries.append(dict(path=str(f), name=f.name, folder=folder))
         except OSError:
             continue
@@ -106,6 +108,14 @@ class Event(Union):
     _fields_ = [("message", ClientMessage), ("padding", c_long * 24)]
 
 
+class ClientIdSpec(Structure):
+    _fields_ = [("client", c_ulong), ("mask", c_uint)]
+
+
+class ClientIdValue(Structure):
+    _fields_ = [("spec", ClientIdSpec), ("length", c_long), ("value", c_void_p)]
+
+
 class X11:
     def __init__(self):
         self.lib = CDLL("libX11.so.6")
@@ -134,6 +144,30 @@ class X11:
             "XSendEvent": (c_int, [c_void_p, c_ulong, c_int, c_long, POINTER(Event)]),
             "XFlush": (c_int, [c_void_p]),
             "XCloseDisplay": (c_int, [c_void_p]),
+            "XWithdrawWindow": (c_int, [c_void_p, c_ulong, c_int]),
+            "XReparentWindow": (c_int, [c_void_p, c_ulong, c_ulong, c_int, c_int]),
+            "XMapRaised": (c_int, [c_void_p, c_ulong]),
+            "XSetInputFocus": (c_int, [c_void_p, c_ulong, c_int, c_ulong]),
+            "XGetInputFocus": (c_int, [c_void_p, POINTER(c_ulong), POINTER(c_int)]),
+            "XMoveResizeWindow": (
+                c_int,
+                [c_void_p, c_ulong, c_int, c_int, c_int, c_int],
+            ),
+            "XGetGeometry": (
+                c_int,
+                [c_void_p, c_ulong, POINTER(c_ulong)] + [POINTER(c_int)] * 6,
+            ),
+            "XQueryTree": (
+                c_int,
+                [
+                    c_void_p,
+                    c_ulong,
+                    POINTER(c_ulong),
+                    POINTER(c_ulong),
+                    POINTER(POINTER(c_ulong)),
+                    POINTER(c_int),
+                ],
+            ),
         }
         for name, (result, args) in signatures.items():
             method = getattr(self.lib, name)
@@ -193,8 +227,82 @@ class X11:
     def close(self):
         self.lib.XCloseDisplay(self.display)
 
+    def geometry(self, window):
+        fields = [c_int() for _ in range(6)]
+        if self.lib.XGetGeometry(
+            self.display, window, byref(c_ulong()), *(byref(field) for field in fields)
+        ):
+            return tuple(field.value for field in fields[:4])
 
-def process_ids(pid):
+    def parent(self, window):
+        parent, children = c_ulong(), POINTER(c_ulong)()
+        self.lib.XQueryTree(
+            self.display,
+            window,
+            byref(c_ulong()),
+            byref(parent),
+            byref(children),
+            byref(c_int()),
+        )
+        if children:
+            self.lib.XFree(children)
+        return parent.value
+
+    def owner(self, window):
+        # XRes reports the host PID even when a Flatpak reports PID 2.
+        if not hasattr(self, "res"):
+            try:
+                res = CDLL("libXRes.so.1")
+                res.XResQueryClientIds.argtypes = [
+                    c_void_p,
+                    c_long,
+                    POINTER(ClientIdSpec),
+                    POINTER(c_long),
+                    POINTER(POINTER(ClientIdValue)),
+                ]
+                res.XResGetClientPid.argtypes = [POINTER(ClientIdValue)]
+                res.XResClientIdsDestroy.argtypes = [c_long, POINTER(ClientIdValue)]
+                self.res = res
+            except (OSError, AttributeError):
+                self.res = None
+        if self.res:
+            ids, count = POINTER(ClientIdValue)(), c_long()
+            self.res.XResQueryClientIds(
+                self.display,
+                1,
+                byref(ClientIdSpec(window, 2)),
+                byref(count),
+                byref(ids),
+            )
+            if ids:
+                try:
+                    for i in range(count.value):
+                        pid = self.res.XResGetClientPid(byref(ids[i]))
+                        if pid > 0:
+                            return pid
+                finally:
+                    self.res.XResClientIdsDestroy(count, ids)
+        return next(iter(self.property(window, "_NET_WM_PID")), None)
+
+    def close_client(self, window):
+        atom = self.atom("WM_DELETE_WINDOW")
+        if atom in self.property(window, "WM_PROTOCOLS"):
+            event = Event()
+            event.message = ClientMessage(
+                33,
+                0,
+                1,
+                self.display,
+                window,
+                self.atom("WM_PROTOCOLS"),
+                32,
+                (c_long * 5)(atom),
+            )
+            self.lib.XSendEvent(self.display, window, 0, 0, byref(event))
+            self.lib.XFlush(self.display)
+
+
+def process_ids(pid, namespaces=True):
     """Find descendants and their Flatpak namespace PIDs."""
     result = set()
     visited = set()
@@ -212,12 +320,87 @@ def process_ids(pid):
                     int, (proc / "task" / str(process) / "children").read_text().split()
                 )
             )
+            if not namespaces:
+                continue
             for line in (proc / "status").read_text().splitlines():
                 if line.startswith("NSpid:"):
                     result.update(map(int, line.split()[1:]))
         except OSError:
             continue
     return result
+
+
+def game_window(x11, pid):
+    owned = process_ids(pid, namespaces=False)
+    normal = x11.atom("_NET_WM_WINDOW_TYPE_NORMAL")
+    choices = []
+    for window in x11.property(x11.root, "_NET_CLIENT_LIST"):
+        types = x11.property(window, "_NET_WM_WINDOW_TYPE")
+        if types and types[0] != normal:
+            continue
+        if x11.property(window, "WM_TRANSIENT_FOR") or x11.owner(window) not in owned:
+            continue
+        geometry = x11.geometry(window)
+        if geometry and geometry[2] >= 200 and geometry[3] >= 120:
+            choices.append((geometry[2] * geometry[3], window))
+    return max(choices)[1] if choices else None
+
+
+def host_game(pid, host):
+    """Run outside Qt so our X error handler cannot interfere with Qt's."""
+    x11 = X11()
+    display = x11.display
+    requested = False
+
+    def request_close(*_):
+        nonlocal requested
+        requested = True
+
+    signal.signal(signal.SIGUSR1, request_close)
+    try:
+        if not x11.property(x11.root, "_NET_SUPPORTING_WM_CHECK"):
+            raise RuntimeError("Window manager does not expose game windows.")
+        while Path(f"/proc/{pid}").exists() and x11.geometry(host):
+            window = game_window(x11, pid)
+            if not window:
+                time.sleep(0.15)
+                continue
+            # Withdraw first so the desktop manager releases its frame.
+            x11.lib.XWithdrawWindow(display, window, 0)
+            for _ in range(50):
+                if x11.parent(window) == x11.root and window not in x11.property(
+                    x11.root, "_NET_CLIENT_LIST"
+                ):
+                    break
+                time.sleep(0.02)
+            else:
+                x11.lib.XMapRaised(display, window)
+                raise RuntimeError("Display manager kept control of the game.")
+            x11.lib.XReparentWindow(display, window, host, 0, 0)
+            x11.lib.XMapRaised(display, window)
+            if x11.parent(window) != host:
+                raise RuntimeError("Display manager rejected the game window.")
+            x11.send(host, "_NET_ACTIVE_WINDOW", 1, 0)
+            print("attached", flush=True)
+            while x11.parent(window) == host:
+                bounds = x11.geometry(host)
+                if not bounds:
+                    return
+                target = (0, 0, bounds[2], bounds[3])
+                if x11.geometry(window) != target:
+                    x11.lib.XMoveResizeWindow(display, window, *target)
+                focus = c_ulong()
+                x11.lib.XGetInputFocus(display, byref(focus), byref(c_int()))
+                if focus.value == host:
+                    x11.lib.XSetInputFocus(display, window, 2, 0)
+                if requested:
+                    x11.close_client(window)
+                    requested = False
+                x11.lib.XFlush(display)
+                time.sleep(0.075)
+            print("detached", flush=True)
+    finally:
+        x11.close()
 
 
 def identify(engine, windows, count):
@@ -298,7 +481,12 @@ if __name__ == "__main__":
     try:
         engine, pid, *coords = sys.argv[1:]
         coords = list(map(int, coords))
-        place(engine, int(pid), [coords[i : i + 4] for i in range(0, len(coords), 4)])
+        if engine == "host":
+            host_game(int(pid), coords[0])
+        else:
+            place(
+                engine, int(pid), [coords[i : i + 4] for i in range(0, len(coords), 4)]
+            )
     except (OSError, RuntimeError) as error:
         print("OmniPlay display placement:", error, file=sys.stderr)
         sys.exit(1)
