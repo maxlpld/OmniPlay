@@ -7,21 +7,10 @@ A fullscreen, controller-friendly game library for Linux handhelds and living-ro
 For Ubuntu 26.04 x86-64 with Universe enabled, close the previous app and run this once as your normal desktop user. The installer asks for sudo to install system packages. Allow several GB of space for games, engines and runtimes.
 
 ```bash
-(
-  set -e
-  work=$(mktemp -d)
-  cd "$work"
-  base=https://github.com/maxlpld/OmniPlay/releases/download/v0.3.0
-  file=OmniPlay-0.3.0-Linux.zip
-  curl -fLO "$base/$file"
-  curl -fLO "$base/$file.sha256"
-  sha256sum -c "$file.sha256"
-  python3 -m zipfile -e "$file" .
-  bash OmniPlay-0.3.0/setup-linux.sh
-)
+curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-desktop.sh | bash
 ```
 
-Already downloaded the ZIP? Extract it and run `bash setup-linux.sh` inside the extracted folder. Add `--autostart` for fullscreen launch at graphical login. Start it later from Applications → OmniPlay Console. The installer replaces the previous launcher in place. It keeps games and saves. No second Flatpak setup command is needed.
+The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OmniPlay for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OmniPlay later from Applications → OmniPlay Console. Reinstalling keeps your library, games and saves.
 
 ## First launch
 

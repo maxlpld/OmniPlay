@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 RUNTIME = "VERSION omniplay.py engines.py downloads.py platforms.py managed.py provision.py updates.py shell.py devices.py web/app.js web/index.html web/style.css extras/Beacon.gba LICENSE licenses/NX2Apple.txt README.md CHANGELOG.md".split()
 FILES = (
     RUNTIME
-    + "install.sh setup-linux.sh uninstall.sh TESTING.md package.py extras/build.py".split()
+    + "install.sh install-desktop.sh.in setup-linux.sh uninstall.sh TESTING.md package.py extras/build.py".split()
 )
 
 
@@ -23,9 +23,14 @@ def build():
             "tests/" + p.name for p in (ROOT / "tests").glob("*.py")
         ):
             z.write(ROOT / name, f"OmniPlay-{version}/" + name)
-    dest.with_suffix(".zip.sha256").write_text(
-        hashlib.sha256(dest.read_bytes()).hexdigest() + "  " + dest.name + "\n"
+    checksum = hashlib.sha256(dest.read_bytes()).hexdigest()
+    dest.with_suffix(".zip.sha256").write_text(f"{checksum}  {dest.name}\n")
+    template = (ROOT / "install-desktop.sh.in").read_text()
+    installer = out / "install-desktop.sh"
+    installer.write_text(
+        template.replace("@VERSION@", version).replace("@SHA256@", checksum)
     )
+    installer.chmod(0o755)
     print(dest)
 
 

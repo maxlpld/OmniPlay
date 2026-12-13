@@ -18,6 +18,7 @@ jobs:
           node --check web/app.js
           for script in *.sh; do bash -n "$script"; done
           python3 package.py
+          bash -n dist/install-desktop.sh
   publish:
     needs: verify
     permissions:
@@ -34,4 +35,4 @@ jobs:
           set -eu
           python3 package.py
           v=$(cat VERSION)
-          gh release create "v$v" dist/*.zip dist/*.sha256 --target "$GITHUB_SHA" --title "OmniPlay $v for Linux" --notes-file CHANGELOG.md
+          gh release create "v$v" dist/*.zip dist/*.sha256 dist/install-desktop.sh --target "$GITHUB_SHA" --title "OmniPlay $v for Linux" --notes-file CHANGELOG.md

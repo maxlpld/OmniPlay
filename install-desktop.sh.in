@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+
+install_omniplay() (
+    set -euo pipefail
+
+    if (( EUID == 0 )); then
+        echo 'Run the installer as your desktop user. Setup requests sudo for system packages.' >&2
+        exit 1
+    fi
+
+    version='@VERSION@'
+    checksum='@SHA256@'
+    archive="OmniPlay-${version}-Linux.zip"
+    release="https://github.com/maxlpld/OmniPlay/releases/download/v${version}"
+    install_dir=$(mktemp -d)
+    trap 'rm -rf -- "$install_dir"' EXIT
+    cd "$install_dir"
+
+    echo "Downloading OmniPlay $version…"
+    curl --fail --silent --show-error --location --retry 3 \
+        --output "$archive" "$release/$archive"
+    if ! printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status; then
+        echo 'OmniPlay download failed checksum verification.' >&2
+        exit 1
+    fi
+
+    python3 -m zipfile -e "$archive" .
+    bash "OmniPlay-${version}/setup-linux.sh" --no-launch "$@" </dev/null
+)
+
+install_omniplay "$@" && exec "$HOME/.local/bin/omniplay" --console </dev/null

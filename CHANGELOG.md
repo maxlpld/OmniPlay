@@ -1,3 +1,9 @@
+## Linux 0.3.1
+
+- Install OmniPlay with one command using the stable release's `install-desktop.sh` asset. The installer checks the archive checksum, installs dependencies, and opens OmniPlay to set up the emulators.
+
+See the [one-command install guide](https://github.com/maxlpld/OmniPlay#install).
+
 ## Linux 0.3.0
 
 - OmniPlay owns its fullscreen Qt window and keeps the local service running for the life of that window. No external browser is required.
