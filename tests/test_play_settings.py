@@ -61,17 +61,24 @@ class PlaySettingsTests(unittest.TestCase):
     def test_ds_split_and_restoration_preserve_other_settings(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work, "melonDS.toml")
-            path.write_text("[Instance0.Window0]\nScreenLayout = 1\nKeep = true\n")
+            path.write_text(
+                "[Screen]\nUseGL = true\n[3D]\nRenderer = 1\n"
+                "[Instance0.Window0]\nScreenLayout = 1\nKeep = true\n"
+            )
             patcher = settings.ConfigPatch(
                 path, settings.layout_values("melonds", "top", True, 1.75)
             )
             patcher.apply()
             self.assertIn("ScreenSizing = 4", path.read_text())
             self.assertIn("ScreenSizing = 5", path.read_text())
+            self.assertIn("UseGL = false", path.read_text())
+            self.assertIn("Renderer = 0", path.read_text())
             path.write_text(path.read_text().replace("Keep = true", "Keep = false"))
             patcher.restore()
             self.assertIn("ScreenLayout = 1", path.read_text())
             self.assertIn("Keep = false", path.read_text())
+            self.assertIn("UseGL = true", path.read_text())
+            self.assertIn("Renderer = 1", path.read_text())
             self.assertNotIn("ScreenSizing", path.read_text())
 
     def test_3ds_layouts_and_window_detection(self):

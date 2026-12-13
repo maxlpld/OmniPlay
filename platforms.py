@@ -297,7 +297,10 @@ def layout_values(engine, layout, split, ratio):
         for index in range(1, 4):
             values[f"Instance0.Window{index}"] = {"Enabled": "false"}
         if split:
-            # Startup with Window1 enabled is melonDS's native multi-window mode.
+            # melonDS 1.1 can hang when creating a second GL context at
+            # startup (upstream #2708). Keep split launches on software.
+            values["Screen"] = {"UseGL": "false"}
+            values["3D"] = {"Renderer": "0"}
             values["Instance0.Window1"] = {
                 "Enabled": "true",
                 "ScreenLayout": "2",

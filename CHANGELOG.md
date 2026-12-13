@@ -1,3 +1,7 @@
+## Linux 0.4.1
+
+- Use software rendering for split melonDS sessions to work around a reported OpenGL startup hang. Restore the user's renderer settings on exit.
+
 ## Linux 0.4.0
 
 - Use up to four real Wii Remotes in Dolphin, with sensor bar placement and an optional Wii Balance Board. Settings includes pairing instructions for Bluetooth, the DolphinBar, and Wii accessories.
