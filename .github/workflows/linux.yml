@@ -1,0 +1,37 @@
+name: Linux release
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m unittest discover -s tests
+          node --check web/app.js
+          for script in *.sh; do bash -n "$script"; done
+          python3 package.py
+  publish:
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish stable Linux archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          python3 package.py
+          v=$(cat VERSION)
+          gh release create "v$v" dist/*.zip dist/*.sha256 --target "$GITHUB_SHA" --title "OmniPlay $v for Linux" --notes-file CHANGELOG.md
