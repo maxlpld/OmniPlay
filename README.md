@@ -12,6 +12,18 @@ curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-
 
 The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OmniPlay for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OmniPlay later from Applications → OmniPlay Console. Reinstalling keeps your library, games and saves.
 
+## Wii Remotes
+
+Open **Settings → Wii Remotes** and choose the player count. OmniPlay configures Dolphin for real remotes and continuous scanning on the next Wii launch. Turn on Linux Bluetooth, start a game, and press the red SYNC button on the remote. With a USB DolphinBar, select mode 4 and sync the remote to the bar. Use an infrared bar above or below the screen for pointer games and match its position in Settings. Nunchuk, Classic Controller and MotionPlus connect to the real remote directly. The Balance Board has its own toggle and SYNC button. Adapter and accessory support can vary. The in-app guide covers both connection methods.
+
+## Handheld and TV
+
+In **Settings → DS & 3DS screens**, choose **ASUS ROG Ally** or **Other Linux handheld**. The default desktop profile leaves the emulator layout alone unless you choose a manual layout.
+
+- **Handheld alone:** Automatic chooses a layout from the active display orientation. On a landscape display, melonDS can follow which screen the game uses most. Azahar emphasizes the top screen. Choose balanced, stacked, or the screen to emphasize. Azahar also accepts a 1×–4× ratio.
+- **Extended desktop:** Choose **Top on TV · touch on handheld** or **Both screens on TV**. Connect the TV and choose Extend in Linux before launching. Charging and mirrored displays do not trigger split mode. If your desktop uses generic display names or has multiple external outputs, choose the TV connector in Settings. Exit the game before docking, undocking or switching the layout.
+- **Engines:** Split mode uses standalone melonDS 1.x or Azahar and X11/XWayland with XRandR and an EWMH window manager. Pure Wayland or a compositor which rejects automatic window placement can fall back to a single display or require manually moving the windows. Previously played RetroArch DS games keep their runner and save path. Select standalone melonDS from the game's runner menu when you want split mode. Standalone and RetroArch saves are stored separately. Native melonDS needs a generated TOML configuration first. Use current Flathub builds for the tested configuration format. Emulator-specific overrides may affect layouts.
+
 ## First launch
 
 RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. Inside OmniPlay the main queue installs missing packages from the stable Flathub catalog for this user. The setup progress bar counts completed packages. Games already installed can be played while setup continues. Select **Engines → Set up missing consoles** to retry. Optional standalone packages such as Flycast use the Install button.

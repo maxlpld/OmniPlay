@@ -35,3 +35,11 @@ The first suite uses the standard library. The engine and framebuffer tests need
 The Qt shell test uses PyQt6 WebEngine and tests application startup, Settings, the built-in file picker and shutdown. Run QT_QPA_PLATFORM=offscreen python3 tests/qt_window.py for this smoke check.
 
 The release suite includes simulated GitHub metadata and archive downloads, checksum rejection, package verification, a failed swap rollback and a missing-package retry. The stable x86-64 Flathub catalog was queried with Flatpak 1.16.6. All configured IDs appeared. Full package installation, real signed release replacement on customer machines, physical pairing, hotplug and third-party game compatibility still require hardware testing.
+
+## Wii and dual-screen coverage
+
+The 0.4.0 checks cover Dolphin's launch arguments, layout decisions for handheld,
+TV and mirrored displays, XWayland coordinate mapping, emulator configuration
+restoration, and the Settings forms. The Qt shell and GBA regression suite also
+pass in a headless test environment. Physical Wii Remotes, Wii accessories, and
+fullscreen placement on an Ally and TV require hardware verification.

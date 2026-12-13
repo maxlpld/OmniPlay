@@ -1,6 +1,22 @@
 """In-console controls for Linux displays, controllers and game folders."""
 
-import re, subprocess, os
+import re, subprocess, os, sys, time
+from ctypes import (
+    CDLL,
+    CFUNCTYPE,
+    POINTER,
+    Structure,
+    Union,
+    c_char_p,
+    c_int,
+    c_long,
+    c_ubyte,
+    c_ulong,
+    c_void_p,
+    byref,
+    cast,
+    string_at,
+)
 from pathlib import Path
 from engines import candidates
 
@@ -70,3 +86,219 @@ def bluetooth(d):
             )
         ]
     )
+
+
+# EWMH placement runs in a separate process from Qt WebEngine.
+class ClientMessage(Structure):
+    _fields_ = [
+        ("type", c_int),
+        ("serial", c_ulong),
+        ("send_event", c_int),
+        ("display", c_void_p),
+        ("window", c_ulong),
+        ("message_type", c_ulong),
+        ("format", c_int),
+        ("data", c_long * 5),
+    ]
+
+
+class Event(Union):
+    _fields_ = [("message", ClientMessage), ("padding", c_long * 24)]
+
+
+class X11:
+    def __init__(self):
+        self.lib = CDLL("libX11.so.6")
+        signatures = {
+            "XOpenDisplay": (c_void_p, [c_char_p]),
+            "XDefaultRootWindow": (c_ulong, [c_void_p]),
+            "XInternAtom": (c_ulong, [c_void_p, c_char_p, c_int]),
+            "XGetWindowProperty": (
+                c_int,
+                [
+                    c_void_p,
+                    c_ulong,
+                    c_ulong,
+                    c_long,
+                    c_long,
+                    c_int,
+                    c_ulong,
+                    POINTER(c_ulong),
+                    POINTER(c_int),
+                    POINTER(c_ulong),
+                    POINTER(c_ulong),
+                    POINTER(POINTER(c_ubyte)),
+                ],
+            ),
+            "XFree": (c_int, [c_void_p]),
+            "XSendEvent": (c_int, [c_void_p, c_ulong, c_int, c_long, POINTER(Event)]),
+            "XFlush": (c_int, [c_void_p]),
+            "XCloseDisplay": (c_int, [c_void_p]),
+        }
+        for name, (result, args) in signatures.items():
+            method = getattr(self.lib, name)
+            method.restype, method.argtypes = result, args
+        error_callback = CFUNCTYPE(c_int, c_void_p, c_void_p)
+        self.ignore_error = error_callback(lambda *_: 0)
+        self.lib.XSetErrorHandler(self.ignore_error)
+        self.display = self.lib.XOpenDisplay(None)
+        if not self.display:
+            raise RuntimeError("X11 display unavailable")
+        self.root = self.lib.XDefaultRootWindow(self.display)
+        self.atoms = {}
+
+    def atom(self, name):
+        if name not in self.atoms:
+            self.atoms[name] = self.lib.XInternAtom(self.display, name.encode(), 0)
+        return self.atoms[name]
+
+    def property(self, window, name):
+        atom, fmt, size, remaining = c_ulong(), c_int(), c_ulong(), c_ulong()
+        data = POINTER(c_ubyte)()
+        self.lib.XGetWindowProperty(
+            self.display,
+            window,
+            self.atom(name),
+            0,
+            4096,
+            0,
+            0,
+            byref(atom),
+            byref(fmt),
+            byref(size),
+            byref(remaining),
+            byref(data),
+        )
+        if not data:
+            return ()
+        try:
+            if fmt.value == 32:
+                return tuple(cast(data, POINTER(c_ulong))[i] for i in range(size.value))
+            if fmt.value == 8:
+                return string_at(data, size.value).decode(errors="replace")
+            return ()
+        finally:
+            self.lib.XFree(data)
+
+    def send(self, window, name, *data):
+        event = Event()
+        event.message = ClientMessage(
+            33, 0, 1, self.display, window, self.atom(name), 32, (c_long * 5)(*data)
+        )
+        self.lib.XSendEvent(
+            self.display, self.root, 0, (1 << 19) | (1 << 20), byref(event)
+        )
+        self.lib.XFlush(self.display)
+
+    def close(self):
+        self.lib.XCloseDisplay(self.display)
+
+
+def process_ids(pid):
+    """Find descendants and their Flatpak namespace PIDs."""
+    result = set()
+    visited = set()
+    stack = [pid]
+    while stack:
+        process = stack.pop()
+        if process in visited:
+            continue
+        visited.add(process)
+        result.add(process)
+        proc = Path("/proc") / str(process)
+        try:
+            stack.extend(
+                map(
+                    int, (proc / "task" / str(process) / "children").read_text().split()
+                )
+            )
+            for line in (proc / "status").read_text().splitlines():
+                if line.startswith("NSpid:"):
+                    result.update(map(int, line.split()[1:]))
+        except OSError:
+            continue
+    return result
+
+
+def identify(engine, windows, count):
+    if engine == "melonds":
+        main = [
+            w for w, title in windows if title.startswith("[w1]") or ":w1]" in title
+        ]
+        touch = [
+            w for w, title in windows if title.startswith("[w2]") or ":w2]" in title
+        ]
+    else:
+        main = [w for w, title in windows if title.endswith("Primary Window")]
+        touch = [w for w, title in windows if title.endswith("Secondary Window")]
+        if len(windows) == 2 and not main:
+            # In single-window mode the top screen lives in Azahar's main
+            # window. Only the secondary title has the extra translated suffix.
+            first, second = sorted(windows, key=lambda entry: len(entry[1]))
+            if second[1].startswith(first[1] + " | "):
+                main, touch = [first[0]], [second[0]]
+    if count == 1:
+        if len(main) == 1:
+            return main
+        if len(windows) == 1:
+            return [windows[0][0]]
+    elif len(main) == len(touch) == 1:
+        return [main[0], touch[0]]
+    return []
+
+
+def place(engine, pid, rectangles):
+    x11 = X11()
+    try:
+        if not x11.property(x11.root, "_NET_SUPPORTING_WM_CHECK"):
+            raise RuntimeError("The display has no EWMH window manager")
+        started = time.monotonic()
+        while time.monotonic() - started < 22 and Path(f"/proc/{pid}").exists():
+            owned = process_ids(pid)
+            windows = []
+            for window in x11.property(x11.root, "_NET_CLIENT_LIST"):
+                if not owned.intersection(x11.property(window, "_NET_WM_PID")):
+                    continue
+                title = str(x11.property(window, "_NET_WM_NAME"))
+                if ("melonDS" if engine == "melonds" else "Azahar") in title:
+                    windows.append((window, title))
+            ids = identify(engine, windows, len(rectangles))
+            if ids:
+                fullscreen = x11.atom("_NET_WM_STATE_FULLSCREEN")
+                for window, (left, top, width, height) in zip(ids, rectangles):
+                    x11.send(window, "_NET_WM_STATE", 0, fullscreen, 0, 1)
+                    x11.send(
+                        window,
+                        "_NET_MOVERESIZE_WINDOW",
+                        0x1F00,
+                        left + 16,
+                        top + 32,
+                        max(1, width - 32),
+                        max(1, height - 64),
+                    )
+                time.sleep(0.25)
+                for window in reversed(ids):
+                    x11.send(window, "_NET_WM_STATE", 1, fullscreen, 0, 1)
+                x11.send(ids[0], "_NET_ACTIVE_WINDOW", 1, 0)
+                print(
+                    "OmniPlay requested fullscreen placement for",
+                    rectangles,
+                    flush=True,
+                )
+                return
+            time.sleep(0.25)
+        raise RuntimeError(
+            "Could not identify the emulator windows. Move them manually."
+        )
+    finally:
+        x11.close()
+
+
+if __name__ == "__main__":
+    try:
+        engine, pid, *coords = sys.argv[1:]
+        coords = list(map(int, coords))
+        place(engine, int(pid), [coords[i : i + 4] for i in range(0, len(coords), 4)])
+    except (OSError, RuntimeError) as error:
+        print("OmniPlay display placement:", error, file=sys.stderr)
+        sys.exit(1)

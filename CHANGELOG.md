@@ -1,3 +1,11 @@
+## Linux 0.4.0
+
+- Use up to four real Wii Remotes in Dolphin, with sensor bar placement and an optional Wii Balance Board. Settings includes pairing instructions for Bluetooth, the DolphinBar, and Wii accessories.
+- Choose a desktop, ROG Ally or other handheld profile. DS and 3DS get automatic layout selection and manual choices for screen arrangement and size.
+- On a supported extended Linux desktop, put the game on the TV with touch on the handheld, or put both screens on the TV. Display activity is evaluated at launch.
+
+Follow the [setup notes](https://github.com/maxlpld/OmniPlay#handheld-and-tv) for supported emulators and display sessions.
+
 ## Linux 0.3.1
 
 - Install OmniPlay with one command using the stable release's `install-desktop.sh` asset. The installer checks the archive checksum, installs dependencies, and opens OmniPlay to set up the emulators.

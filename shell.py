@@ -32,6 +32,9 @@ class Window(QWebEngineView):
 
 
 def run(server, console, url, fullscreen):
+    if os.getenv("WAYLAND_DISPLAY"):
+        # A native Wayland Qt session exposes physical connector names.
+        os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
     app = QApplication(["OmniPlay"])
     app.setApplicationName("OmniPlay")
     view = Window()
@@ -63,11 +66,29 @@ def run(server, console, url, fullscreen):
     view.load(QUrl(url))
     previously_active = False
 
+    def update_displays():
+        screens = []
+        for screen in app.screens():
+            rect = screen.geometry()
+            if rect.width() and rect.height():
+                screens.append(
+                    {
+                        "name": screen.name(),
+                        "label": screen.model() or screen.name(),
+                        "rect": (rect.x(), rect.y(), rect.width(), rect.height()),
+                        "primary": screen == app.primaryScreen(),
+                    }
+                )
+        console.displays = screens
+
+    update_displays()
+
     def tick():
         nonlocal previously_active
         if not thread.is_alive() or console.updates.restart:
             app.quit()
             return
+        update_displays()
         if console.screen:
             screens = app.screens()
             target = (

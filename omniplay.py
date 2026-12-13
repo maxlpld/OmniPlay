@@ -22,6 +22,7 @@ from updates import Updates
 from provision import Provision
 from devices import bluetooth, browse
 import managed, downloads
+import platforms as play_settings
 from platforms import companions
 
 
@@ -154,6 +155,10 @@ class Console:
         self.provision = Provision(lib.path, lib.db["overrides"])
         self.updates = Updates(lib.path, ROOT, VERSION)
         self.screen = False
+        self.displays = []
+        self.layout_patch = None
+        self.window_placement = None
+        self.play_hint = ""
         self.install_key = None
         self.job = {}
         self.managed = False
@@ -183,15 +188,43 @@ class Console:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def route(self, g, available):
+    def route(self, g, available, ds_standalone=None):
         if g.get("runner"):
             return g["runner"]
         if g.get("last_played") or SYSTEMS[g["system"]][1] in self.lib.db["overrides"]:
             return "standalone"
+        options = play_settings.settings(self.lib.db.get("play_settings"))
+        if g["system"] == "nds" and (
+            options["device"] != "pc" or options["layout"] != "auto"
+        ):
+            if ds_standalone is None:
+                ds_standalone = bool(
+                    resolve("melonds", self.lib.db["overrides"], flatpaks())[0]
+                )
+            if ds_standalone:
+                return "standalone"
         return "managed" if g["system"] in available else "standalone"
 
     def reap(self):
+        if self.window_placement and self.window_placement.poll() is not None:
+            if self.window_placement.returncode:
+                self.play_hint = (
+                    "Move the emulator windows to your displays. See Last game log."
+                )
+            self.window_placement = None
         if self.proc and self.proc.poll() is not None:
+            if self.window_placement:
+                with contextlib.suppress(ProcessLookupError):
+                    self.window_placement.terminate()
+                self.window_placement.wait()
+                self.window_placement = None
+            if self.layout_patch:
+                try:
+                    self.layout_patch.restore()
+                except (OSError, ValueError) as exc:
+                    with (self.lib.path / "game.log").open("a") as log:
+                        print("Unable to restore layout preferences:", exc, file=log)
+                self.layout_patch = None
             g = self.lib.game(self.active)
             if g:
                 g["seconds"] += max(0, int(time.time() - self.started))
@@ -210,8 +243,10 @@ class Console:
 
     def status(self):
         self.reap()
-        external = False
-        for path in Path("/sys/class/drm").glob("card*-*/status"):
+        external = bool(play_settings.active_outputs(self.displays)[1])
+        for path in (
+            [] if self.displays else Path("/sys/class/drm").glob("card*-*/status")
+        ):
             if any(x in path.parent.name for x in ("-HDMI-", "-DP-", "-DVI-", "-VGA-")):
                 with contextlib.suppress(OSError):
                     if path.read_text().strip() == "connected":
@@ -219,6 +254,8 @@ class Console:
                         break
         return dict(
             active=self.active,
+            displays=self.displays,
+            play_hint=self.play_hint,
             install=self.install_state(),
             update=self.updates.info,
             job=self.job,
@@ -232,8 +269,14 @@ class Console:
             s: Path(r[1]).stem for s in managed.CORES if (r := managed.locate(s))
         }
         games = []
+        options = play_settings.settings(self.lib.db.get("play_settings"))
+        ds_standalone = False
+        if options["device"] != "pc" or options["layout"] != "auto":
+            ds_standalone = bool(
+                resolve("melonds", self.lib.db["overrides"], flatpaks())[0]
+            )
         for g in self.lib.db["games"]:
-            route = self.route(g, available)
+            route = self.route(g, available, ds_standalone)
             games.append(
                 dict(
                     g,
@@ -253,6 +296,7 @@ class Console:
             "cores": available,
             "supported": managed.CORES,
             "profile": self.lib.db.get("profile", "sharp"),
+            "play_settings": options,
             "adapters": {k: v[1] for k, v in SYSTEMS.items()},
             "managed": self.managed,
             "active": self.active,
@@ -308,7 +352,12 @@ class Console:
             self.route(g, {g["system"]} if managed.locate(g["system"]) else set())
             == "managed"
         )
+        options = play_settings.settings(self.lib.db.get("play_settings"))
+        rectangles, patch, env = [], None, None
+        self.play_hint = ""
         if self.managed:
+            if g["system"] == "nds" and options["device"] != "pc":
+                self.play_hint = "This title uses RetroArch. Choose standalone melonDS for dual-display play."
             self.before = managed.checkpoint(self.lib.path, g)
             cmd = managed.plan(
                 self.lib.path, g, self.lib.db.get("profile", "sharp"), cold
@@ -320,12 +369,44 @@ class Console:
             cmd, mode = launch_command(
                 key, g["path"], self.lib.db["overrides"], flatpaks()
             )
-        with (self.lib.path / "game.log").open("w") as log:
-            log.write(repr(cmd) + "\n")
-            log.flush()
-            self.proc = subprocess.Popen(
-                cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+        if g["system"] == "wii":
+            cmd[-2:-2] = play_settings.wii_options(options)
+        if (
+            not self.managed
+            and key in ("melonds", "azahar")
+            and (options["device"] != "pc" or options["layout"] != "auto")
+            and mode != "custom"
+        ):
+            cmd, patch, rectangles, self.play_hint = play_settings.prepare(
+                key, cmd, mode, options, self.displays
             )
+            if rectangles and mode == "native":
+                env = {**os.environ, "QT_QPA_PLATFORM": "xcb"}
+        try:
+            with (self.lib.path / "game.log").open("w") as log:
+                print(repr(cmd), file=log, flush=True)
+                if self.play_hint:
+                    print(self.play_hint, file=log, flush=True)
+                self.proc = subprocess.Popen(
+                    cmd,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    env=env,
+                )
+        except OSError:
+            if patch:
+                patch.restore()
+            raise
+        self.layout_patch = patch
+        if rectangles:
+            with (self.lib.path / "game.log").open("a") as log:
+                try:
+                    self.window_placement = play_settings.place_windows(
+                        key, self.proc.pid, rectangles, log
+                    )
+                except OSError:
+                    self.play_hint = "Automatic placement unavailable. Move emulator windows manually."
         g["runner"] = "managed" if self.managed else "standalone"
         if self.managed:
             g["core"] = Path(cmd[-2]).name
@@ -502,6 +583,13 @@ def handler(console, token):
                         lib.db["review"] = [
                             r for r in lib.db["review"] if r["path"] != d["path"]
                         ]
+                        lib.save()
+                    elif path == "/api/play-settings":
+                        if console.active:
+                            raise ValueError(
+                                "Close the current game before changing these settings."
+                            )
+                        lib.db["play_settings"] = play_settings.settings(d)
                         lib.save()
                     elif path == "/api/profile":
                         if d["value"] not in ["soft", "sharp", "pixel"]:

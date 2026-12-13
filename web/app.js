@@ -230,9 +230,116 @@ function render() {
   } else if (view === "settings") {
     main.innerHTML =
       head("Settings", "Switch screens, pair controllers and manage updates.") +
-      `<div class="panel" id="updates"></div><div class="panel"><h2>Play space</h2><p id="pads"></p><div class="actions"><button data-panel="bluetooth">Pair controllers</button><button data-panel="display">Move to next display</button><button data-tv>TV layout · ${tv() ? "On" : "Off"}</button><button data-fullscreen>Toggle fullscreen</button><button data-demo>Play arcade demo</button></div><p class="muted">Press a button on each pad. The first two control the arcade demo. Assign multiplayer ports in each emulator.</p></div><div class="panel"><h2>RetroArch picture</h2><p>Applies at next managed launch. Original aspect ratio and VSync stay enabled.</p><div class="actions">${["sharp", "pixel", "soft"].map((v, i) => `<button data-profile="${v}" class="${state.profile === v ? "primary" : ""}">${["Sharp fit", "Integer scale", "Smooth fit"][i]}</button>`).join("")}</div></div><div class="panel"><h2>Diagnostics</h2><p class="muted">Engine logs, game launch state and version ${esc(state.version)}.</p><div class="actions"><button data-log="game">Last game log</button><button data-log="install">Engine install log</button><button data-quit>Quit OmniPlay</button></div></div>`;
+      `<div class="panel" id="updates"></div><div class="panel"><h2>Play space</h2><p id="pads"></p><div class="actions"><button data-panel="bluetooth">Pair controllers</button><button data-wii-settings>Wii Remotes</button><button data-ds-settings>DS &amp; 3DS screens</button><button data-panel="display">Move to next display</button><button data-tv>TV layout · ${tv() ? "On" : "Off"}</button><button data-fullscreen>Toggle fullscreen</button><button data-demo>Play arcade demo</button></div><p class="muted">Press a button on each pad. The first two control the arcade demo. Assign multiplayer ports in each emulator.</p></div><div class="panel"><h2>RetroArch picture</h2><p>Applies at next managed launch. Original aspect ratio and VSync stay enabled.</p><div class="actions">${["sharp", "pixel", "soft"].map((v, i) => `<button data-profile="${v}" class="${state.profile === v ? "primary" : ""}">${["Sharp fit", "Integer scale", "Smooth fit"][i]}</button>`).join("")}</div></div><div class="panel"><h2>Diagnostics</h2><p class="muted">Engine logs, game launch state and version ${esc(state.version)}.</p><div class="actions"><button data-log="game">Last game log</button><button data-log="install">Engine install log</button><button data-quit>Quit OmniPlay</button></div></div>`;
   }
 }
+function preferenceSelect(id, title, options, current) {
+  return `<label class="play-field" for="${id}"><span>${title}</span><select id="${id}">${options
+    .map(
+      ([key, label]) =>
+        `<option value="${esc(key)}" ${String(key) === String(current) ? "selected" : ""}>${esc(label)}</option>`,
+    )
+    .join("")}</select></label>`;
+}
+
+function dualScreenSettings() {
+  const settings = state.play_settings;
+  const displays = state.displays || [];
+  const external = displays.filter(
+    (screen) =>
+      !/^(eDP|LVDS|DSI)(-|\d|$)/i.test(screen.name) &&
+      (displays.length === 2 ||
+        /^(HDMI|DisplayPort|DP|DVI|VGA|USB-C)(-|\d|$)/i.test(screen.name)),
+  );
+  const tvOptions = [["", "Automatic · one external display"]];
+  for (const display of external)
+    tvOptions.push([
+      display.name,
+      `${display.label} · ${display.rect[2]}×${display.rect[3]}`,
+    ]);
+  if (
+    settings.tv &&
+    !external.some((display) => display.name === settings.tv)
+  ) {
+    tvOptions.push([settings.tv, `${settings.tv} (disconnected)`]);
+  }
+  openModal(`
+    <h2>DS &amp; 3DS screens</h2>
+    ${preferenceSelect(
+      "ds-device",
+      "Device",
+      [
+        ["pc", "Desktop or laptop"],
+        ["rog-ally", "ASUS ROG Ally"],
+        ["handheld", "Other Linux handheld"],
+      ],
+      settings.device,
+    )}
+    ${preferenceSelect(
+      "ds-layout",
+      "On one display",
+      [
+        ["auto", "Automatic · fit the display"],
+        ["top", "Larger top screen"],
+        ["bottom", "Larger touch screen"],
+        ["equal", "Side by side · balanced"],
+        ["stacked", "Stacked"],
+      ],
+      settings.layout,
+    )}
+    ${preferenceSelect(
+      "ds-dock",
+      "When a TV is active",
+      [
+        ["split", "Top on TV · touch on handheld"],
+        ["tv", "Both screens on TV"],
+        ["handheld", "Both on handheld"],
+      ],
+      settings.dock,
+    )}
+    ${preferenceSelect("ds-tv", "TV connector", tvOptions, settings.tv)}
+    <label class="play-field" for="ds-ratio"><span>3DS size ratio</span><input id="ds-ratio" type="number" min="1" max="4" step="0.25" value="${esc(settings.ratio)}"></label>
+    <p class="muted">melonDS provides balanced and emphasized screen sizes. Azahar also supports a size ratio. Choose Extend in Linux display settings for split mode. Close the game before docking or undocking. Changes apply when you next launch.</p>
+    <button class="primary" data-save-screens>Save screen settings</button>`);
+}
+
+function wiiRemoteSettings() {
+  const settings = state.play_settings;
+  openModal(`
+    <h2>Wii Remotes &amp; accessories</h2>
+    ${preferenceSelect(
+      "wii-remotes",
+      "Real Wii Remotes",
+      [
+        [0, "Use Dolphin's existing setup"],
+        [1, "Player 1"],
+        [2, "Players 1–2"],
+        [3, "Players 1–3"],
+        [4, "Players 1–4"],
+      ],
+      settings.remotes,
+    )}
+    ${preferenceSelect(
+      "wii-sensor",
+      "Sensor bar position",
+      [
+        ["above", "Above the screen"],
+        ["below", "Below the screen"],
+      ],
+      settings.sensor,
+    )}
+    <label class="play-field" for="wii-board"><span>Real Wii Balance Board</span><input type="checkbox" id="wii-board" ${settings.balance ? "checked" : ""}></label>
+    <button class="primary" data-save-wii>Save Wii settings</button>
+    <h3>Connect and play</h3>
+    <ol>
+      <li><strong>Built-in Bluetooth.</strong> Turn on Bluetooth in Linux. Save your remote count here, launch a Wii game, and press the red SYNC button under the Wii Remote’s battery cover. Wait for a player LED to settle. Repeat for each remote. Dolphin handles the connection.</li>
+      <li><strong>USB DolphinBar.</strong> Plug it in and select mode 4. Press SYNC on the DolphinBar and the Wii Remote. Save your remote count here and launch the game.</li>
+      <li><strong>Pointing.</strong> Center a powered infrared sensor bar above or below the screen you are playing on. A regular USB sensor bar provides light only. Your Wii Remote still connects by Bluetooth. Use a powered bar for pointing. Candle flames can emit infrared light and can interfere with tracking.</li>
+      <li><strong>Extensions.</strong> Plug the Nunchuk, Classic Controller or external MotionPlus directly into the Wii Remote. The Wii Remote Plus already has MotionPlus. For a supported Balance Board game, enable the board above, launch the game and press the board’s SYNC button.</li>
+    </ol>
+    <p class="muted">Use the wrist strap and clear space around you. If discovery fails, close other Bluetooth controller apps, check the batteries and retry SYNC. Some adapters and third-party remotes require Dolphin’s Bluetooth passthrough setup.</p>`);
+}
+
 function syncScreen() {
   let layout = "auto";
   try {
@@ -394,11 +501,12 @@ async function pair(address) {
 function updateRunning() {
   const el = $("#running"),
     g = game(state.active);
-  if (el.dataset.active === (g?.id || "")) return;
-  el.dataset.active = g?.id || "";
+  const runningKey = g ? g.id + (state.play_hint || "") : "";
+  if (el.dataset.active === runningKey) return;
+  el.dataset.active = runningKey;
   el.hidden = !g;
   el.innerHTML = g
-    ? `<span><span class="ready">●</span> Running: <strong>${esc(g.name)}</strong> · ${state.managed ? "Start + Select for menu · Quit RetroArch to save" : "Save and exit the emulator to switch games."}</span><button class="danger" data-stop>Force stop…</button>`
+    ? `<span><span class="ready">●</span> Running: <strong>${esc(g.name)}</strong> · ${state.managed ? "Start + Select for menu · Quit RetroArch to save" : "Save and exit the emulator to switch games."} ${esc(state.play_hint || "")}</span><button class="danger" data-stop>Force stop…</button>`
     : "";
 }
 async function refresh(renderPage = false) {
@@ -451,6 +559,9 @@ async function poll() {
   const info = await api("status");
   if (busy) return;
   state.update = info.update;
+  state.displays = info.displays;
+  state.play_hint = info.play_hint;
+  updateRunning();
   if (info.install?.running && state.install?.running)
     state.install = info.install;
   updateInstall();
@@ -520,6 +631,31 @@ document.addEventListener(
         { auto: "tv", tv: "handheld", handheld: "auto" }[mode],
       );
       syncScreen();
+    } else if (d.dsSettings !== undefined) dualScreenSettings();
+    else if (d.wiiSettings !== undefined) wiiRemoteSettings();
+    else if (d.saveScreens !== undefined || d.saveWii !== undefined) {
+      const preferences = { ...state.play_settings };
+      if (d.saveScreens !== undefined) {
+        if (!$("#ds-ratio").reportValidity() || $("#ds-ratio").value === "")
+          return;
+        Object.assign(preferences, {
+          device: $("#ds-device").value,
+          layout: $("#ds-layout").value,
+          dock: $("#ds-dock").value,
+          tv: $("#ds-tv").value,
+          ratio: Number($("#ds-ratio").value),
+        });
+      } else {
+        Object.assign(preferences, {
+          remotes: Number($("#wii-remotes").value),
+          sensor: $("#wii-sensor").value,
+          balance: $("#wii-board").checked,
+        });
+      }
+      await api("play-settings", preferences);
+      await refresh();
+      closeModal();
+      toast("Saved for the next game launch.");
     } else if (d.panel === "display") await api("display", {});
     else if (d.panel === "bluetooth") await pair("");
     else if (d.bt !== undefined)
