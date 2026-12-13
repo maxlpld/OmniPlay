@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
         def load(self, url):
             def check():
                 self.page().runJavaScript(
-                    """(()=>{if(!document.querySelector('[data-beacon]'))return 'missing';go('settings');if(!document.querySelector('[data-check]'))return 'no update';go('import');document.querySelector('[data-pick=file]').click();return 'loaded'})()""",
+                    """(()=>{if(!document.querySelector('[data-beacon]'))return 'missing';go('settings');document.querySelector('[data-section=updates]').click();if(!document.querySelector('[data-check]'))return 'no update';go('import');setTimeout(()=>document.querySelector('[data-pick=file]').click(),30);return 'loaded'})()""",
                     result.append,
                 )
                 QTimer.singleShot(900, finish)

@@ -98,6 +98,8 @@ const visible = new IntersectionObserver((entries) => {
             backdrop.className = "cover-backdrop";
             target.prepend(backdrop);
           }
+          if (target.closest(".rail,dialog"))
+            target.style.aspectRatio = String(ratio);
           target.append(img);
           target.classList.add("has-cover");
         };
@@ -130,19 +132,583 @@ function game(id) {
   return state.games.find((g) => g.id === id);
 }
 const label = (g) => state.systems[g.system] || g.system;
-const family = (s) =>
-  ["gb", "gbc", "gba", "nds", "3ds", "psp"].includes(s)
-    ? "handheld"
-    : s.startsWith("ps")
-      ? "playstation"
-      : ["nes", "snes", "n64", "gc", "wii", "wiiu", "switch"].includes(s)
-        ? "nintendo"
-        : "other";
+const glyphs = {
+  plus: "M12 5v14M5 12h14",
+  close: "M6 6l12 12M6 18 18 6",
+  search: "M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+  gear: "m9 4 1-2h4l1 2 2 1 2-.3 2 3.5-1.6 2v3.6l1.6 2-2 3.5-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2-3.5 1.6-2v-3.6L3 8.2l2-3.5L7 5z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+  power: "M12 2v10M6.5 5a9 9 0 1 0 11 0",
+  play: "M6 4.5q0-2 1.8-1l13 7.5q1.6 1 0 2l-13 7.5Q6 21.5 6 19.5Z",
+  dots: "M5 12h.2M12 12h.2M19 12h.2",
+  heart: "M12 21C-8 9 6-2 12 6c6-8 20 3 0 15z",
+  arrow: "M5 12h14m-6-6 6 6-6 6",
+  left: "M15 5l-7 7 7 7",
+  right: "M9 5l7 7-7 7",
+  screen: "M3 4h18v13H3zM8 21h8M12 17v4",
+  keys: "M2 5h20v14H2zM6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M8 15h8",
+  pad: "M9 6h6c4-3 6 1 7 10q0 6-6-1H8q-6 7-6 1C3 7 5 3 9 6ZM6 10h4M8 8v4M15 11h.3M18 9h.3",
+  chip: "M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
+  pulse: "M2 12h5l3-9 4 18 3-9h5",
+  folder: "M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z",
+  tune: "M4 6h5m5 0h6M4 18h8m5 0h3M4 12h2m5 0h9M9 4v4h5V4zM6 10v4h5v-4zM12 16v4h5v-4z",
+  update:
+    "M3 10a9 9 0 0 1 15-5l3 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-3-3m0 5v-5h5",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5",
+  exit: "M11 4H4v16h7M9 12h12m-5-5 5 5-5 5",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
+};
+const icon = (name) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" fill="${name === "play" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="${name === "dots" ? 3.6 : 1.75}" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[name]}"/></svg>`;
+document
+  .querySelectorAll("[data-icon]")
+  .forEach((b) => (b.innerHTML = icon(b.dataset.icon)));
+function clock() {
+  $("#clock").textContent = new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+clock();
+setInterval(clock, 10000);
+
+// Draw the offline horizon once. The entire scene is a static layer while browsing.
+function horizon() {
+  const c = $("#horizon"),
+    ctx = c.getContext("2d");
+  let seed = 8734;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gradient = (g, ...stops) => {
+    stops.forEach(([t, col]) => g.addColorStop(t, col));
+    return g;
+  };
+  ctx.fillStyle = gradient(
+    ctx.createLinearGradient(0, 0, 0, 840),
+    [0, "#080f2b"],
+    [0.35, "#394585"],
+    [0.56, "#9f82b9"],
+    [0.7, "#ffb0ac"],
+    [1, "#303a80"],
+  );
+  ctx.fillRect(0, 0, 1920, 1000);
+  ctx.fillStyle = gradient(
+    ctx.createRadialGradient(1430, 410, 80, 1430, 410, 800),
+    [0, "#bbecffbb"],
+    [0.47, "#635ced55"],
+    [1, "#41449d00"],
+  );
+  ctx.fillRect(0, 0, 1920, 1000);
+  for (let i = 0; i < 1900; i++) {
+    let x = rand() * 1920,
+      y = rand() * 520,
+      r = rand() ** 5 * 1.6 + 0.28;
+    ctx.fillStyle = "rgba(226,244,255," + rand() * (1 - y / 540) + ")";
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (r > 1.8) {
+      ctx.fillRect(x - 5, y - 0.4, 10, 0.8);
+      ctx.fillRect(x - 0.4, y - 5, 0.8, 10);
+    }
+  }
+  for (const [x, y, l] of [
+    [1210, 216, 240],
+    [1610, 272, 95],
+    [687, 329, 140],
+  ]) {
+    ctx.strokeStyle = gradient(
+      ctx.createLinearGradient(x, y, x + l, y - l * 0.47),
+      [0, "#f1ffff"],
+      [1, "#d4e5ff00"],
+    );
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + l, y - l * 0.47);
+    ctx.stroke();
+  }
+  ctx.shadowColor = "#e0f9ff";
+  ctx.shadowBlur = 80;
+  ctx.fillStyle = gradient(
+    ctx.createLinearGradient(0, 200, 0, 565),
+    [0, "#f4fcff"],
+    [0.5, "#d1eaff"],
+    [1, "#f2c9e411"],
+  );
+  ctx.beginPath();
+  ctx.arc(1420, 390, 164, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  for (let i = 0; i < 160; i++) {
+    let x = rand() * 1920,
+      y = 350 + rand() * 245;
+    ctx.fillStyle = gradient(
+      ctx.createRadialGradient(x, 0, 0, x, 0, 240),
+      [0, "#ffecff18"],
+      [1, "#ffc9df00"],
+    );
+    ctx.fillRect(x - 240, y, 480, rand() * 4);
+  }
+  function ridge(points, color, rough, pines) {
+    let out = [];
+    const subdivide = (x, y, b, d, a) => {
+      if (b - x < 3) {
+        out.push([x, y]);
+        return;
+      }
+      let z = (y + d) * 0.5 + (rand() - 0.5) * a;
+      subdivide(x, y, (x + b) * 0.5, z, a * 0.62);
+      subdivide((x + b) * 0.5, z, b, d, a * 0.62);
+    };
+    for (let i = 1; i < points.length; i++)
+      subdivide(...points[i - 1], ...points[i], rough);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, 690);
+    for (const [x, y] of out) ctx.lineTo(x, y);
+    ctx.lineTo(1920, 690);
+    ctx.fill();
+    if (pines)
+      for (const [x, y] of out) {
+        let h = rand() ** 3 * pines + 6;
+        for (let j = 0; j < 3; j++) {
+          let o = y - h + j * h * 0.23,
+            b = o + h * 0.61,
+            w = h * (0.08 + j * 0.026);
+          ctx.beginPath();
+          ctx.moveTo(x, o);
+          ctx.lineTo(x - w, b);
+          ctx.lineTo(x + w, b);
+          ctx.fill();
+        }
+      }
+  }
+  ridge(
+    [
+      [0, 410],
+      [600, 490],
+      [900, 357],
+      [1140, 510],
+      [1240, 450],
+      [1440, 552],
+      [1710, 380],
+      [1920, 450],
+    ],
+    "#7772af",
+    103,
+    0,
+  );
+  ridge(
+    [
+      [0, 470],
+      [500, 400],
+      [840, 546],
+      [1020, 455],
+      [1230, 562],
+      [1480, 610],
+      [1610, 535],
+      [1820, 423],
+      [1920, 510],
+    ],
+    "#4b5092",
+    80,
+    0,
+  );
+  ridge(
+    [
+      [0, 455],
+      [600, 540],
+      [960, 520],
+      [1320, 634],
+      [1500, 641],
+      [1820, 515],
+      [1920, 490],
+    ],
+    "#2e3975",
+    40,
+    19,
+  );
+  ridge(
+    [
+      [0, 480],
+      [740, 512],
+      [1190, 652],
+      [1510, 670],
+      [1750, 583],
+      [1920, 519],
+    ],
+    "#161f4c",
+    36,
+    40,
+  );
+  ctx.save();
+  ctx.translate(0, 1378);
+  ctx.scale(1, -1);
+  ctx.drawImage(c, 0, 0, 1920, 689, 0, 0, 1920, 689);
+  ctx.restore();
+  ctx.fillStyle = "#151c4550";
+  ctx.fillRect(0, 689, 1920, 400);
+  for (let i = 0; i < 3200; i++) {
+    let x = rand() * 1920,
+      y = 690 + rand() * 270;
+    ctx.fillStyle =
+      Math.abs(x - 1420) < rand() * 160
+        ? "#ffdbff42"
+        : rand() < 0.5
+          ? "#07143244"
+          : "#b3cafa22";
+    ctx.fillRect(x, y, rand() * 56, rand() * 2);
+  }
+  ctx.fillStyle = "#0a112a";
+  ctx.beginPath();
+  ctx.moveTo(1510, 715);
+  ctx.lineTo(1920, 563);
+  ctx.lineTo(1920, 1000);
+  ctx.lineTo(1510, 1000);
+  ctx.fill();
+}
+horizon();
+let pointerSelection = null;
+document.addEventListener("pointerdown", (e) => {
+  pointerSelection = e.target.closest("[data-feature]") ? selection : null;
+});
+let selection = "",
+  wallId = "",
+  wallURL = "",
+  section = "general",
+  capturing = "",
+  pausePage = "",
+  pausedId = "";
+const pretty = (g) =>
+  g.name
+    .replace(
+      /(\s*\((USA|Europe|Japan|World|Rev [^)]*|En,[-A-Za-z,]+)\))+$/i,
+      "",
+    )
+    .replace(/\s+-\s+/g, " — ");
+const elapsed = (g) =>
+  g.seconds >= 3600
+    ? (g.seconds / 3600).toLocaleString(undefined, {
+        maximumFractionDigits: 1,
+      }) + " h"
+    : g.seconds < 60
+      ? "< 1 min"
+      : Math.floor(g.seconds / 60) + " min";
+function landscape(g) {
+  let id = g?.id || "";
+  if (wallId === id) return;
+  wallId = id;
+  const scene = $("#scene");
+  scene.replaceChildren();
+  if (wallURL) URL.revokeObjectURL(wallURL);
+  if (!id) return;
+  const fallback = () => {
+    if (wallId === id)
+      scene.innerHTML = `<div class="wall" data-cover="${esc(id)}"></div>`;
+  };
+  fetch("/api/banner/" + encodeURIComponent(id), {
+    headers: { "X-Omni-Token": token },
+  })
+    .then((r) => (r.status === 200 ? r.blob() : null))
+    .then((blob) => {
+      if (wallId !== id) return;
+      if (!blob) {
+        fallback();
+        return;
+      }
+      const img = new Image();
+      img.alt = "";
+      img.onerror = fallback;
+      img.src = wallURL = URL.createObjectURL(blob);
+      scene.append(img);
+    })
+    .catch(fallback);
+}
+function feature(g) {
+  selection = g?.id || "";
+  landscape(g);
+  const copy = $(".copy");
+  if (!copy) return;
+  copy.innerHTML = g
+    ? `<div class="kicker">${esc(label(g))}${g.seconds ? `<span>${icon("clock")}${esc(elapsed(g))}</span>` : ""}</div><h1>${esc(pretty(g))}</h1>
+   <div class="actions"><button class="launch" data-play="${g.id}" ${catalog(g) ? "disabled" : ""}>${icon("play")}${playLabel(g)}</button>
+   <button class="circle" data-game="${g.id}" title="Game options" aria-label="Game options">${icon("dots")}</button></div>`
+    : `<div class="kicker">Welcome to OMNIS</div><h1>Your games.<br>Your console.</h1><div class="actions"><button class="launch" data-go="import">${icon("plus")}Import games</button><button data-demo>Try arcade demo</button></div>`;
+  document
+    .querySelectorAll("[data-feature]")
+    .forEach((b) =>
+      b.setAttribute("aria-current", String(b.dataset.feature === selection)),
+    );
+}
+function home() {
+  const games = [...state.games]
+    .sort((a, b) => b.last_played - a.last_played)
+    .slice(0, 20);
+  main.innerHTML = `<div class="hero"><div class="copy"></div></div><div class="shelf">
+    <div class="section"><h2>${games.length ? (games[0].last_played ? "Jump back in" : "Your games") : "Get started"}</h2>${games.length ? `<button class="link" data-go="library">View library ${icon("right")}</button>` : ""}</div>
+    <div class="rail">${games.map((g) => `<button class="tile" data-feature="${g.id}" aria-label="${esc(g.name)}">${art(g)}</button>`).join("")}
+    ${
+      games.length
+        ? `<button class="add" data-go="import" aria-label="Import games">${icon("plus")}</button>`
+        : `<button data-beacon>${icon("play")}Play Beacon<small>Game Boy Advance</small></button>
+    <button data-panel="bluetooth">${icon("pad")}Pair a controller<small>Bluetooth</small></button><button data-go="engines">${icon("chip")}Game engines<small>Setup and downloads</small></button>`
+    }</div></div>`;
+  feature(games.find((g) => g.id === selection) || games[0]);
+  $(".rail").addEventListener(
+    "wheel",
+    (e) => {
+      if (
+        Math.abs(e.deltaY) > Math.abs(e.deltaX) &&
+        e.currentTarget.scrollWidth > e.currentTarget.clientWidth
+      ) {
+        e.preventDefault();
+        e.currentTarget.scrollLeft += e.deltaY;
+      }
+    },
+    { passive: false },
+  );
+}
+document.addEventListener("focusin", (e) => {
+  const id = e.target.dataset.feature;
+  if (id && selection !== id) feature(game(id));
+});
+
+const categories = [
+  ["general", "screen", "Display"],
+  ["playback", "pulse", "Gameplay"],
+  ["keys", "keys", "Keyboard"],
+  ["devices", "pad", "Controllers"],
+  ["screens", "tune", "DS & 3DS"],
+  ["engines", "chip", "Engines"],
+  ["updates", "update", "Updates"],
+  ["system", "info", "System"],
+];
+function settings() {
+  main.innerHTML = `<div class="settings"><aside><h1>Settings</h1>${categories.map(([id, i, title]) => `<button data-section="${id}" class="${section === id ? "active" : ""}">${icon(i)}${title}</button>`).join("")}</aside><article id="setting"></article></div>`;
+  settingsBody();
+}
+function settingsBody() {
+  let target = $("#setting");
+  if (!target) return;
+  const title = categories.find((c) => c[0] === section)[2];
+  const pages = {
+    general: `<div class="panel"><div class="row"><div><strong>Window mode</strong><small>F11 to switch at any time</small></div><button data-fullscreen>${state.window_mode === "console" ? "Switch to desktop" : "Switch to console"}</button></div><div class="row"><strong>Interface size</strong><button data-tv>Automatic</button></div><div class="row"><strong>Display</strong><button data-panel="display">Move to next display</button></div></div><div class="panel"><h3>Picture</h3>${profileButtons()}</div><button data-demo>${icon("play")}Play arcade demo</button>`,
+    devices: `<div class="panel"><h3>Connected controllers</h3><p id="pads"></p><button data-panel="bluetooth">Pair controllers</button></div><div class="panel"><h3>Wii</h3><button data-wii-settings>Wii Remotes & accessories ${icon("right")}</button></div>`,
+    screens: `<div class="panel"><h3>Dual screens</h3><p>Choose your device, screen layout and TV connection.</p><button data-ds-settings>DS & 3DS screens ${icon("right")}</button></div>`,
+    updates: '<div class="panel" id="updates"></div>',
+    system: `<div class="panel"><h3>OMNIS ${esc(state.version)}</h3><div class="actions"><button data-log="game">Last game log</button><button data-log="install">Installation log</button></div></div><div class="panel"><h3>Desktop shortcuts</h3><div class="actions"><button data-hide="yes">Hide legacy emulators</button><button data-hide="no">Restore shortcuts</button></div></div><div class="actions"><button data-power-menu>Power</button><button data-uninstall class="danger">Uninstall OMNIS…</button></div>`,
+    engines: `<div class="actions"><button data-defaults>Set up engines</button><button data-refresh-engines>Refresh</button><button data-log="install">Installation log</button></div><p id="installStatus"></p><div id="engineRows">${engineRows()}</div>`,
+  };
+  target.innerHTML =
+    `<h2>${title}</h2>` +
+    (section === "keys"
+      ? keyboard()
+      : section === "playback"
+        ? playback()
+        : pages[section]);
+  if (section === "engines") refreshEngines().catch((e) => toast(e.message));
+  updateInstall();
+  syncScreen();
+}
+const profileButtons = () =>
+  `<div class="segments">${["sharp", "pixel", "soft"].map((p, i) => `<button data-profile="${p}" aria-pressed="${state.profile === p}">${["Sharp", "Integer", "Smooth"][i]}</button>`).join("")}</div>`;
+function playback() {
+  const p = state.playback || {};
+  return `<div class="panel">${!pausedId ? `<label class="row"><strong>Play inside OMNIS</strong><input type="checkbox" data-pref="embedded" ${p.embedded ? "checked" : ""}></label><p>Supported software cores use this window. Standalone engines keep their own controls and windows.</p>` : ""}
+ <label class="row"><span>Volume</span><input aria-label="Volume" type="range" min="0" max="100" step="5" data-pref="volume" value="${p.volume}"><output>${p.volume}%</output></label>
+ ${pref("hud", "Performance", [
+   ["off", "Off"],
+   ["tl", "Top left"],
+   ["tr", "Top right"],
+   ["bl", "Bottom left"],
+   ["br", "Bottom right"],
+ ])}
+ ${pref("stats", "Show", [
+   ["fps", "FPS"],
+   ["full", "FPS + frame time"],
+ ])}</div>
+ <div class="panel"><h3>Next launch</h3>${pref(
+   "buffer",
+   "Audio buffer",
+   [48, 64, 80, 96, 128].map((x) => [x, x + " ms"]),
+ )}
+ ${pref("cpu", "DS processor", [
+   ["jit", "Fast · JIT"],
+   ["interpreter", "Compatibility"],
+ ])}
+ <p>Try 96 or 128 ms if you hear crackling. Choose a lower buffer if the sound is late.</p></div>`;
+}
+const pref = (key, title, opts) =>
+  preferenceSelect("opt-" + key, title, opts, state.playback?.[key]).replace(
+    "<select ",
+    "<select data-pref='" + key + "' ",
+  );
+const keyLabels = {
+  up: "Up",
+  down: "Down",
+  left: "Left",
+  right: "Right",
+  select: "Select",
+  start: "Start",
+  pen_up: "Stylus up",
+  pen_down: "Stylus down",
+  pen_left: "Stylus left",
+  pen_right: "Stylus right",
+  r2: "R2 / Tap",
+};
+function keyboard() {
+  const m = state.playback?.keys || {};
+  return `<p>Choose a control and press a key. Shared keys swap places. Esc cancels.</p>
+  <div class="actions">${["QWERTY", "AZERTY", "QWERTZ"].map((name) => `<button data-preset="${name}">${name}</button>`).join("")}</div>
+  <div class="keymap">${Object.entries(m)
+    .map(
+      ([id, k]) =>
+        `<button data-bind="${id}"><span>${keyLabels[id] || id.toUpperCase()}</span><kbd>${esc(k)}</kbd></button>`,
+    )
+    .join("")}</div>
+  <p>In-window games only. Esc or F1 opens the pause menu. F11 switches window mode.</p>`;
+}
+function updatePanel() {
+  capturing = "";
+  if (pausedId) quick(pausePage);
+  else if (view === "settings") settingsBody();
+}
+async function savePref(changes) {
+  const next = { ...state.playback, ...changes };
+  await api("playback", next);
+  state.playback = next;
+}
+document.addEventListener("input", (e) => {
+  if (e.target.dataset.pref === "volume")
+    e.target.nextElementSibling.textContent = e.target.value + "%";
+});
+document.addEventListener("change", async (e) => {
+  const el = e.target,
+    k = el.dataset.pref;
+  if (!k) return;
+  try {
+    await savePref({
+      [k]:
+        el.type === "checkbox"
+          ? el.checked
+          : ["buffer", "volume"].includes(k)
+            ? Number(el.value)
+            : el.value,
+    });
+  } catch (err) {
+    toast(err.message);
+    updatePanel();
+  }
+});
+async function bindKey(e) {
+  const id = capturing;
+  capturing = "";
+  const key =
+    { " ": "SPACE", CONTROL: "CTRL" }[e.key.toUpperCase()] ||
+    e.key.toUpperCase().replace(/^ARROW/, "");
+  if (key !== "ESCAPE") {
+    const keys = { ...state.playback.keys },
+      other = Object.keys(keys).find((k) => keys[k] === key);
+    if (other) keys[other] = keys[id];
+    keys[id] = key;
+    try {
+      await savePref({ keys });
+    } catch (err) {
+      toast("That key is reserved or unsupported. Choose another.");
+    }
+  }
+  updatePanel();
+  document.querySelector(`[data-bind="${id}"]`)?.focus();
+}
+window.showPause = async (id, image) => {
+  if (!id) return;
+  closeModal();
+  pausedId = id;
+  $("#frozen").src = image;
+  $("#pause").hidden = false;
+  document.body.classList.add("paused");
+  for (const el of document.querySelectorAll(
+    "main,header,footer,#tasks,#running",
+  ))
+    el.inert = true;
+  quick("");
+  if (state.active !== id) await refresh();
+};
+function hidePause() {
+  pausedId = "";
+  pausePage = "";
+  capturing = "";
+  $("#pause").hidden = true;
+  $("#frozen").removeAttribute("src");
+  $("#quick").replaceChildren();
+  document.body.classList.remove("paused");
+  for (const el of document.querySelectorAll(
+    "main,header,footer,#tasks,#running",
+  ))
+    el.inert = false;
+}
+function quick(tab) {
+  pausePage = tab;
+  capturing = "";
+  const g = game(pausedId),
+    title = {
+      keys: "Keyboard",
+      playback: "Gameplay",
+      picture: "Picture",
+      exit: "Save and exit",
+      layout: "DS screens",
+    }[tab];
+  const body =
+    tab === "keys"
+      ? keyboard()
+      : tab === "playback"
+        ? playback()
+        : tab === "picture"
+          ? profileButtons()
+          : tab === "layout"
+            ? `<div class="panel">${preferenceSelect(
+                "live-layout",
+                "Layout",
+                [
+                  ["auto", "Automatic"],
+                  ["top", "Larger top"],
+                  ["equal", "Equal"],
+                  ["stacked", "Stacked"],
+                  ["bottom", "Larger touch"],
+                ],
+                state.play_settings.layout,
+              )}${preferenceSelect(
+                "live-ratio",
+                "Size ratio",
+                [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4].map((v) => [v, v + "×"]),
+                state.play_settings.ratio,
+              )}</div><button data-apply-layout>Apply</button>`
+            : tab === "exit"
+              ? `<p>OMNIS will request a resume point and return to your library. Keep an in-game save for cores without save states.</p><button data-quick="">Cancel</button><button data-session="exit">Save and exit</button>`
+              : `<button class="launch" data-session="resume">${icon("play")}Resume</button>
+ <button data-quick="playback">${icon("pulse")}Audio & performance ${icon("right")}</button>
+ <button data-quick="picture">${icon("screen")}Picture ${icon("right")}</button>
+ ${g?.system === "nds" ? `<button data-quick="layout">${icon("tune")}DS screens ${icon("right")}</button>` : ""}
+ <button data-quick="keys">${icon("keys")}Keyboard ${icon("right")}</button>
+ <button data-quick="exit">${icon("exit")}Save and exit ${icon("right")}</button>`;
+  $("#quick").innerHTML = tab
+    ? `<button class="link" data-quick="">${icon("left")}Pause menu</button><h2>${title}</h2>${body}`
+    : `<span class="kicker">Paused</span><h2>${g ? esc(pretty(g)) : "Game"}</h2>${body}`;
+  $("#quick").scrollTop = 0;
+  $("#quick button")?.focus({ preventScroll: true });
+}
+async function session(action) {
+  const id = pausedId;
+  if (!id) return;
+  await api("session", { id, action });
+  hidePause();
+}
+
 const catalog = (g) =>
   ["ps5", "xone", "series", "switch2", "vita"].includes(g.system) ||
   /\.pkg$/i.test(g.path);
 const playLabel = (g) =>
-  catalog(g) ? "Catalog only" : g.resume ? "▶ Resume" : "▶ Play";
+  catalog(g) ? "Catalog only" : g.resume ? "Resume" : "Play";
 const routeLabel = (g) =>
   catalog(g)
     ? "Catalog only"
@@ -153,14 +719,14 @@ const routeLabel = (g) =>
       : ["x360", "ps4", "switch"].includes(g.system)
         ? "Experimental emulator"
         : "Standalone emulator";
-const art = (g, featured = false) =>
-  `<div data-cover="${esc(g.id)}" class="art${featured ? " featured-cover" : ""}" data-family="${family(g.system)}"><span class="symbol">${esc(g.system.toUpperCase())}</span><span class="art-title">${esc(g.name)}</span></div>`;
+const art = (g) =>
+  `<div data-cover="${esc(g.id)}" class="art"><span>${esc(g.system.toUpperCase())}</span><strong>${esc(pretty(g))}</strong></div>`;
 const tile = (g) =>
-  `<button class="tile" data-game="${g.id}">${art(g)}<div class="title">${g.favorite ? "★ " : ""}${esc(g.name)}</div><div class="sub">${esc(label(g))}</div></button>`;
+  `<button class="tile" data-game="${g.id}">${art(g)}<div class="title">${g.favorite ? icon("heart") : ""}${esc(pretty(g))}</div><div class="sub">${esc(label(g))}</div></button>`;
 const grid = (gs) =>
   gs.length
     ? `<div class="grid">${gs.map(tile).join("")}</div>`
-    : `<div class="empty"><h2>No games here yet</h2><p>Import your own game files to start building your console.</p><button class="primary" data-go="import">＋ Import games</button></div>`;
+    : `<div class="empty"><h2>No games here yet</h2><p>Import your own game files to start building your console.</p><button class="primary" data-go="import">Import games</button></div>`;
 const head = (a, b) =>
   `<div class="pagehead"><h1>${esc(a)}</h1><p class="muted">${esc(b)}</p></div>`;
 const options = () =>
@@ -197,12 +763,9 @@ function render() {
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  document.body.dataset.page = view;
   if (view === "home") {
-    const recent = [...state.games]
-        .filter((g) => g.last_played)
-        .sort((a, b) => b.last_played - a.last_played),
-      g = recent[0] || state.games[0];
-    main.innerHTML = `<div class="hero${g ? "" : " no-game"}"><div class="copy">${g ? `<span class="eyebrow">${g.resume ? "Continue playing" : "Featured game"}</span>` : ""}<h1>${g ? esc(g.name) : "Ready to play?"}</h1><p class="muted">${g ? esc(label(g)) : "Add your games or try a quick match with a friend."}</p><div class="actions">${g ? `<button class="primary" data-play="${g.id}" ${catalog(g) ? "disabled" : ""}>${playLabel(g)}</button><button data-game="${g.id}">Game details</button>` : '<button class="primary" data-go="import">＋ Import your first game</button><button data-demo>Try arcade demo</button>'}</div></div>${g ? art(g, true) : ""}</div>${state.games.length ? `<div class="section"><h2>${recent.length ? "Recently played" : "Your library"}</h2><small>${state.games.length} game${state.games.length === 1 ? "" : "s"}</small></div>${grid(recent.length ? recent.slice(0, 8) : state.games.slice(0, 8))}${recent.length && state.games.length > Math.min(8, recent.length) ? '<div class="section"><h2>All games</h2><button data-go="library">Browse library →</button></div>' + grid(state.games.filter((a) => !recent.slice(0, 8).includes(a)).slice(0, 8)) : ""}` : `<div class="section"><h2>Get started</h2></div><div class="actions"><button data-beacon>Add Beacon • GBA test game</button><button data-go="settings">Connect controllers</button><button data-go="engines">Set up emulators</button></div>`}`;
+    home();
   } else if (view === "library") {
     main.innerHTML =
       head("Library", "All your games, across every configured system.") +
@@ -215,7 +778,7 @@ function render() {
         )
         .join(
           "",
-        )}</select><button id="favFilter" aria-pressed="${favorites}">${favorites ? "★ Favorites" : "☆ Favorites"}</button><button data-go="systems">Consoles</button><button data-go="import">＋ Import games</button></div><div id="results"></div>`;
+        )}</select><button id="favFilter" aria-pressed="${favorites}">${favorites ? "Favorites" : "Favorites"}</button><button data-go="systems">Consoles</button><button data-go="import">Import games</button></div><div id="results"></div>`;
     updateResults();
     $("#search").oninput = (e) => {
       query = e.target.value;
@@ -240,21 +803,13 @@ function render() {
         .join("")}</div>`;
   } else if (view === "import") {
     main.innerHTML =
-      head("Import", "Add your own game dumps from a file or a folder.") +
-      `<div class="panel"><h2>Game files</h2><p class="muted">Files stay in their original location. We check file types, disc signatures and console folders. Review uncertain matches below. Keep disc companion files together.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Game inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon • GBA test game</button></div><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. No store sign-in or archive extraction.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download to inbox</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div>`;
-  } else if (view === "engines") {
-    main.innerHTML =
       head(
-        "Engines",
-        "Main consoles install automatically. Some games need your BIOS, keys or firmware.",
+        "Import",
+        "Add games to your library from this device or a direct link.",
       ) +
-      `<div class="panel"><div class="actions"><button data-defaults>Set up private engines</button><button data-refresh-engines>Refresh</button><button data-log="install">Installation log</button></div><div id="installStatus"></div><div id="engineRows">${engineRows()}</div></div>`;
-    updateInstall();
-  } else if (view === "settings") {
-    main.innerHTML =
-      head("Settings", "Switch screens, pair controllers and manage updates.") +
-      `<div class="panel" id="updates"></div><div class="panel"><h2>Play space</h2><p id="pads"></p><div class="actions"><button data-panel="bluetooth">Pair controllers</button><button data-wii-settings>Wii Remotes</button><button data-ds-settings>DS &amp; 3DS screens</button><button data-panel="display">Move to next display</button><button data-tv>TV layout · ${tv() ? "On" : "Off"}</button><button data-fullscreen>Switch desktop / console</button><button data-demo>Play arcade demo</button></div><p class="muted">Press a button on each pad. The first two control the arcade demo. Assign multiplayer ports in each emulator.</p></div><div class="panel"><h2>RetroArch picture</h2><p>Applies at next managed launch. Original aspect ratio and VSync stay enabled.</p><div class="actions">${["sharp", "pixel", "soft"].map((v, i) => `<button data-profile="${v}" class="${state.profile === v ? "primary" : ""}">${["Sharp fit", "Integer scale", "Smooth fit"][i]}</button>`).join("")}</div></div><div class="panel"><h2>Keyboard</h2><p>Tab or arrows move focus. Enter selects, Esc goes back, and F11 switches window mode. In managed games use arrows to move, X/Z for A/B, S/A for X/Y, Q/W for L/R, Enter for Start and Right Shift for Select. F1 opens the game menu. Esc exits. In DeSmuME, I/J/K/L moves the stylus and Space taps.</p></div><div class="panel"><h2>Diagnostics</h2><p class="muted">Engine logs, game launch state and version ${esc(state.version)}.</p><div class="actions"><button data-go="engines">Manage engines</button><button data-log="game">Last game log</button><button data-log="install">Engine install log</button><button data-quit>Quit OMNIS</button><button data-uninstall class="danger">Uninstall OMNIS…</button></div></div>`;
-  }
+      '<div class="import-grid">' +
+      `<div class="panel"><h2>Game files</h2><p class="muted">Keep your games in place. Choose one file or scan a folder.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon</button></div><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. No store sign-in or archive extraction.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download to inbox</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div></div>`;
+  } else if (view === "settings") settings();
 }
 function preferenceSelect(id, title, options, current) {
   return `<label class="play-field" for="${id}"><span>${title}</span><select id="${id}">${options
@@ -321,7 +876,7 @@ function dualScreenSettings() {
       settings.dock,
     )}
     ${preferenceSelect("ds-tv", "TV connector", tvOptions, settings.tv)}
-    <label class="play-field" for="ds-ratio"><span>3DS size ratio</span><input id="ds-ratio" type="number" min="1" max="4" step="0.25" value="${esc(settings.ratio)}"></label>
+    <label class="play-field" for="ds-ratio"><span>Screen size ratio</span><input id="ds-ratio" type="number" min="1" max="4" step="0.25" value="${esc(settings.ratio)}"></label>
     <p class="muted">melonDS provides balanced and emphasized screen sizes. Azahar also supports a size ratio. Choose Extend in Linux display settings for split mode. Close the game before docking or undocking. Changes apply when you next launch.</p>
     <button class="primary" data-save-screens>Save screen settings</button>`);
 }
@@ -375,7 +930,7 @@ function syncScreen() {
   );
   const lounge = state.window_mode === "console";
   document.body.classList.toggle("console-mode", lounge);
-  $('[data-view="home"]').textContent = lounge ? "Play" : "Home";
+  $('nav [data-view="home"]').textContent = lounge ? "Play" : "Home";
   if ($("[data-tv]"))
     $("[data-tv]").textContent =
       "Layout · " + layout + " (" + (tv() ? "TV" : "handheld") + ")";
@@ -414,7 +969,7 @@ function engineRows() {
       Object.keys(state.cores || {})
         .map((k) => esc(state.systems[k]))
         .join(" · ") || "No native cores detected."
-    }</p><p>Start + Select opens the pause menu. Quit RetroArch normally for auto-resume.</p><h2>Standalone emulators</h2>` +
+    }</p><p>For in-window games, use Esc or Start + Select to pause.</p><h2>Standalone emulators</h2>` +
     (engineCache.length
       ? engineCache
           .map(
@@ -427,16 +982,22 @@ function engineRows() {
 }
 async function refreshEngines() {
   engineCache = await api("engines");
-  if (view === "engines") $("#engineRows").innerHTML = engineRows();
+  if ($("#engineRows")) $("#engineRows").innerHTML = engineRows();
 }
 function go(v) {
+  if (v === "settings" && view !== "settings") section = "general";
   closeModal();
+  if (v === "engines") {
+    section = "engines";
+    v = "settings";
+  }
   view = v;
   render();
   syncScreen();
   updateInstall();
-  if (v === "engines") refreshEngines().catch((e) => toast(e.message));
-  window.scrollTo(0, 0);
+
+  main.scrollTop = 0;
+  capturing = "";
   main.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
 }
 function updateInstall() {
@@ -528,18 +1089,24 @@ async function pair(address) {
 function updateRunning() {
   const el = $("#running"),
     g = game(state.active);
-  const runningKey = g ? g.id + (state.play_hint || "") : "";
+  const runningKey = g
+    ? g.id + (state.play_hint || "") + state.integrated + state.closing
+    : "";
   if (el.dataset.active === runningKey) return;
   el.dataset.active = runningKey;
   el.hidden = !g;
-  el.innerHTML = g
-    ? `<span><span class="ready">●</span> Running: <strong>${esc(g.name)}</strong> · ${state.managed ? "Start + Select for menu · Quit RetroArch to save" : "Save and exit the emulator to switch games."} ${esc(state.play_hint || "")}</span><button class="danger" data-stop>Force stop…</button>`
-    : "";
+  el.innerHTML =
+    state.integrated && g
+      ? `<span>${state.closing ? "Saving" : "Starting"} ${esc(pretty(g))}…</span><button data-stop>Force stop…</button>`
+      : g
+        ? `<span><span class="ready">●</span> Running: <strong>${esc(g.name)}</strong> · ${state.managed ? "Start + Select for menu · Quit RetroArch to save" : "Save and exit the emulator to switch games."} ${esc(state.play_hint || "")}</span><button class="danger" data-stop>Force stop…</button>`
+        : "";
 }
 async function refresh(renderPage = false) {
   const prev = state.active,
     old = state.install;
   state = await api("state");
+  if (pausedId && !state.active) hidePause();
   if ($("#job")) $("#job").textContent = state.job?.message || "";
   if (
     $("#review") &&
@@ -578,7 +1145,7 @@ async function refresh(renderPage = false) {
     old?.running &&
     state.install &&
     !state.install.running &&
-    view === "engines"
+    $("#engineRows")
   )
     await refreshEngines();
 }
@@ -586,6 +1153,7 @@ async function poll() {
   if (busy) return;
   const info = await api("status");
   if (busy) return;
+  state.closing = info.closing;
   state.update = info.update;
   state.displays = info.displays;
   state.play_hint = info.play_hint;
@@ -607,11 +1175,20 @@ async function poll() {
     await refresh(true);
   } else if ($("#job")) $("#job").textContent = info.job?.message || "";
 }
+function isInside(g) {
+  return (
+    g.route === "managed" &&
+    state.playback?.embedded &&
+    state.integrated_cores?.includes(
+      state.cores?.[g.system]?.replace("_libretro", ""),
+    )
+  );
+}
 function details(id) {
   const g = game(id);
   if (!g) return;
   openModal(
-    `<div class="eyebrow">${esc(label(g))}</div><h2>${esc(g.name)}</h2>${art(g)}<p class="muted">${esc(g.path)}</p><p>${Math.floor(g.seconds / 60)} min played · ${esc(routeLabel(g))}</p>${g.route === "managed" ? '<p class="muted">Start + Select pauses in the quick menu. Quit RetroArch normally to save. Keep in-game saves too.</p>' : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${g.favorite ? "★ Unfavorite" : "☆ Favorite"}</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
+    `<div class="eyebrow">${esc(label(g))}</div><h2>${esc(pretty(g))}</h2>${art(g)}<p class="muted">${esc(g.path)}</p><p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
   );
 }
 async function play(id, cold = false) {
@@ -632,8 +1209,8 @@ async function play(id, cold = false) {
     return;
   }
   closeModal();
+  selection = id;
   await refresh(true);
-  toast("Game launched. Close the emulator to return to the console.");
 }
 function confirmBox(title, description, button, attr) {
   openModal(
@@ -656,14 +1233,61 @@ async function fullscreen() {
   await refresh();
 }
 
-$("#fullscreen").onclick = () => fullscreen().catch((e) => toast(e.message));
 document.addEventListener(
   "click",
   action(async (e) => {
     const b = e.target.closest("button");
     if (!b || b.id === "fullscreen" || b.id === "closeModal") return;
     const d = b.dataset;
-    if (d.powerMenu !== undefined) powerMenu();
+    if (d.session) await session(d.session);
+    else if (d.quick !== undefined) quick(d.quick);
+    else if (d.applyLayout !== undefined) {
+      const opts = {
+        ...state.play_settings,
+        layout: $("#live-layout").value,
+        ratio: Number($("#live-ratio").value),
+      };
+      await api("live-layout", opts);
+      state.play_settings = opts;
+      quick("");
+    } else if (d.section) {
+      section = d.section;
+      capturing = "";
+      settingsBody();
+      document
+        .querySelectorAll("[data-section]")
+        .forEach((el) => el.classList.toggle("active", el === b));
+    } else if (d.feature) {
+      const previous =
+        e.detail && pointerSelection !== null ? pointerSelection : selection;
+      pointerSelection = null;
+      if (previous === d.feature) {
+        if (catalog(game(d.feature))) details(d.feature);
+        else await play(d.feature);
+      } else if (selection !== d.feature) feature(game(d.feature));
+    } else if (d.find !== undefined) {
+      filter = "all";
+      favorites = false;
+      go("library");
+      $("#search").focus();
+    } else if (d.hide) {
+      await api("emulator-launchers", { hide: d.hide === "yes" });
+      toast("Shortcuts updated.");
+    } else if (d.bind) {
+      updatePanel();
+      capturing = d.bind;
+      const key = $('[data-bind="' + d.bind + '"]');
+      key.focus();
+      key.querySelector("kbd").textContent = "Press a key";
+    } else if (d.preset) {
+      const keys = { ...state.key_defaults };
+      if (d.preset === "AZERTY")
+        Object.assign(keys, { b: "W", y: "Q", l: "A", r: "Z" });
+      if (d.preset === "QWERTZ") keys.b = "Y";
+      await savePref({ keys });
+      updatePanel();
+      toast("Keyboard updated");
+    } else if (d.powerMenu !== undefined) powerMenu();
     else if (d.devicePower) {
       const sleep = d.devicePower === "sleep";
       openModal(`<h2>${sleep ? "Put this device to sleep?" : "Shut down this device?"}</h2>
@@ -736,9 +1360,8 @@ document.addEventListener(
     else if (d.here !== undefined) picked(listing.path);
     else if (d.profile) {
       await api("profile", { value: d.profile });
-      await refresh();
-      render();
-      syncScreen();
+      state.profile = d.profile;
+      updatePanel();
     } else if (d.cold)
       confirmBox(
         "Start from boot?",
@@ -891,12 +1514,20 @@ document.addEventListener(
   }),
 );
 function focusMove(dx, dy) {
-  const root = modal.open ? modal : document;
+  const root = modal.open ? modal : pausedId ? $("#quick") : document;
   const items = [
     ...root.querySelectorAll("button:not([disabled]),input,select"),
   ].filter((e) => e.getClientRects().length && e.offsetWidth > 0);
   if (!items.length) return;
   const current = document.activeElement;
+  if (current?.dataset.feature && dy < 0) {
+    $(".copy button:not(:disabled)")?.focus();
+    return;
+  }
+  if (current?.closest(".copy") && dy > 0 && $("[data-feature]")) {
+    $("[data-feature][aria-current=true]")?.focus();
+    return;
+  }
   if (!items.includes(current)) {
     items[0].focus();
     return;
@@ -926,11 +1557,43 @@ function focusMove(dx, dy) {
   }
 }
 function back() {
+  if (capturing) {
+    updatePanel();
+    return;
+  }
   if (modal.open) closeModal();
-  else if (view !== "home") go("home");
+  else if (pausedId) {
+    if (pausePage) quick("");
+    else session("resume").catch((e) => toast(e.message));
+  } else if (view !== "home") go("home");
 }
 let keys = new Set();
 document.addEventListener("keydown", (e) => {
+  if (capturing) {
+    e.preventDefault();
+    if (!e.repeat) bindKey(e);
+    return;
+  }
+  if (e.key === "Escape" && e.repeat) {
+    e.preventDefault();
+    return;
+  }
+  if (e.key === "F1" && pausedId) {
+    e.preventDefault();
+    if (!e.repeat) back();
+    return;
+  }
+  if (
+    !pausedId &&
+    !modal.open &&
+    view === "home" &&
+    e.key === "ContextMenu" &&
+    selection
+  ) {
+    e.preventDefault();
+    details(selection);
+    return;
+  }
   if (e.key === "F11") {
     e.preventDefault();
     if (!e.repeat) fullscreen().catch((error) => toast(error.message));
@@ -950,7 +1613,13 @@ document.addEventListener("keydown", (e) => {
     back();
     return;
   }
-  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) {
+    if (e.target.type === "range" && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+      e.preventDefault();
+      focusMove(0, e.key === "ArrowUp" ? -1 : 1);
+    }
+    return;
+  }
   const dirs = {
     ArrowLeft: [-1, 0],
     ArrowRight: [1, 0],
@@ -967,10 +1636,24 @@ window.addEventListener("blur", () => keys.clear());
 let previous = new Map(),
   lastDir = "",
   lastMove = 0;
-const pads = () => Array.from(navigator.getGamepads?.() || []).filter(Boolean);
+const pads = () =>
+  window.nativePads?.length
+    ? nativePads.map(([buttons, axes], index) => ({
+        index,
+        buttons: buttons.map((pressed) => ({ pressed })),
+        axes,
+        id: "Controller " + (index + 1),
+      }))
+    : Array.from(navigator.getGamepads?.() || []).filter(Boolean);
 function controller(t) {
   const list = pads(),
-    badge = list.length ? list.length + " connected" : "No pads";
+    badge = list.length ? list.length + " connected" : "Keyboard";
+  if ($("#hints").dataset.pad !== badge) {
+    $("#hints").dataset.pad = badge;
+    $("#hints").innerHTML = list.length
+      ? "<kbd>LB</kbd><kbd>RB</kbd> Switch <kbd>A</kbd> Select <kbd>B</kbd> Back"
+      : "<kbd>↑↓←→</kbd> Navigate <kbd>Enter</kbd> Select <kbd>Esc</kbd> Back";
+  }
   if ($("#pad").textContent !== badge) $("#pad").textContent = badge;
   if ($("#pads")) {
     let names =
@@ -987,7 +1670,18 @@ function controller(t) {
       p.index,
       p.buttons.map((q) => q.pressed),
     );
-    if (!document.hasFocus() || busy || moved) continue;
+    if (
+      !document.hasFocus() ||
+      busy ||
+      moved ||
+      (state.integrated && !pausedId)
+    )
+      continue;
+    if (!pausedId && !modal.open && view === "home" && edge(3) && selection) {
+      details(selection);
+      moved = true;
+      continue;
+    }
     if (edge(1)) {
       back();
       moved = true;
@@ -997,8 +1691,8 @@ function controller(t) {
       if (edge(9)) demo.paused = !demo.paused;
       continue;
     }
-    if (!modal.open && (edge(4) || edge(5))) {
-      const tabs = [...document.querySelectorAll("nav button")].filter(
+    if (!modal.open && !pausedId && (edge(4) || edge(5))) {
+      const tabs = [...document.querySelectorAll("header [data-view]")].filter(
         (tab) => tab.getClientRects().length,
       );
       go(
@@ -1030,10 +1724,15 @@ function controller(t) {
       code = dir.join(",");
     if ((x || y) && (code !== lastDir || t - lastMove > 220)) {
       const a = document.activeElement;
-      if (a?.tagName === "SELECT" && x) {
+      if (a?.type === "range" && x) {
+        if (x > 0) a.stepUp();
+        else a.stepDown();
+        a.dispatchEvent(new Event("input", { bubbles: true }));
+        a.dispatchEvent(new Event("change", { bubbles: true }));
+      } else if (a?.tagName === "SELECT" && x) {
         a.selectedIndex =
           (a.selectedIndex + x + a.options.length) % a.options.length;
-        a.dispatchEvent(new Event("change"));
+        a.dispatchEvent(new Event("change", { bubbles: true }));
       } else focusMove(...dir);
       lastMove = t;
       lastDir = code;
@@ -1052,7 +1751,9 @@ function controller(t) {
     )
   )
     lastDir = "";
-  requestAnimationFrame(controller);
+  if (state.integrated && !pausedId)
+    setTimeout(() => requestAnimationFrame(controller), 150);
+  else requestAnimationFrame(controller);
 }
 function startDemo() {
   openModal(
@@ -1160,7 +1861,9 @@ function startDemo() {
     await refresh();
     syncScreen();
     go("home");
-    requestAnimationFrame(controller);
+    if (state.integrated && !pausedId)
+      setTimeout(() => requestAnimationFrame(controller), 150);
+    else requestAnimationFrame(controller);
     pollTimer = setInterval(() => {
       if (!busy) poll().catch((e) => toast(e.message));
     }, 850);

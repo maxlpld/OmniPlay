@@ -16,11 +16,11 @@ The installer downloads and verifies the release in a temporary directory, insta
 
 ## Wii Remotes
 
-Open **Settings → Wii Remotes** and choose the player count. OMNIS configures Dolphin for real remotes and continuous scanning on the next Wii launch. Turn on Linux Bluetooth, start a game, and press the red SYNC button on the remote. With a USB DolphinBar, select mode 4 and sync the remote to the bar. Use an infrared bar above or below the screen for pointer games and match its position in Settings. Nunchuk, Classic Controller and MotionPlus connect to the real remote directly. The Balance Board has its own toggle and SYNC button. Adapter and accessory support can vary. The in-app guide covers both connection methods.
+Open **Settings → Controllers → Wii Remotes** and choose the player count. OMNIS configures Dolphin for real remotes and continuous scanning on the next Wii launch. Turn on Linux Bluetooth, start a game, and press the red SYNC button on the remote. With a USB DolphinBar, select mode 4 and sync the remote to the bar. Use an infrared bar above or below the screen for pointer games and match its position in Settings. Nunchuk, Classic Controller and MotionPlus connect to the real remote directly. The Balance Board has its own toggle and SYNC button. Adapter and accessory support can vary. The in-app guide covers both connection methods.
 
 ## Handheld and TV
 
-In **Settings → DS & 3DS screens**, choose **ASUS ROG Ally** or **Other Linux handheld**. The default desktop profile leaves the emulator layout alone unless you choose a manual layout.
+In **Settings → DS & 3DS**, choose **ASUS ROG Ally** or **Other Linux handheld**. In-window DS playback emphasizes the top screen in landscape and stacks the two screens in portrait.
 
 - **Handheld alone:** Automatic chooses a layout from the active display orientation. On a landscape display, melonDS can follow which screen the game uses most. Azahar emphasizes the top screen. Choose balanced, stacked, or the screen to emphasize. Azahar also accepts a 1×–4× ratio.
 - **Extended desktop:** Choose **Top on TV · touch on handheld** or **Both screens on TV**. Connect the TV and choose Extend in Linux before launching. Charging and mirrored displays do not trigger split mode. If your desktop uses generic display names or has multiple external outputs, choose the TV connector in Settings. Exit the game before docking, undocking or switching the layout.
@@ -28,7 +28,7 @@ In **Settings → DS & 3DS screens**, choose **ASUS ROG Ally** or **Other Linux 
 
 ## First launch
 
-RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. Inside OMNIS the main queue installs missing packages from the stable Flathub catalog for this user. The setup progress bar counts completed packages. Games already installed can be played while setup continues. Select **Engines → Set up missing consoles** to retry. Optional standalone packages such as Flycast use the Install button.
+RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. Inside OMNIS the main queue installs missing packages from the stable Flathub catalog for this user. The setup progress bar counts completed packages. Games already installed can be played while setup continues. Select **Settings → Engines → Set up engines** to retry. Optional standalone packages such as Flycast use the Install button.
 
 | Console | First-run download |
 | --- | --- |
@@ -39,28 +39,21 @@ RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. I
 | PS4 | shadPS4, experimental |
 | Original Xbox | xemu |
 
-Games, BIOS, keys and proprietary firmware are not included. Individual emulator processes own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5, Switch 2 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
+Games, BIOS, keys and proprietary firmware are not included. Standalone emulators own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5, Switch 2 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
 
-## Desktop or console mode
+## Home and controls
 
-OMNIS opens as a window on a fresh installation. Use **F11** or **Settings →
-Switch desktop / console** to change modes. Use **Tab**, the arrow keys, **Enter**
-and **Esc** to navigate without a mouse. In managed games, **F1** opens the
-emulator menu and **Esc** exits the game. Settings shows the keyboard bindings,
-including the keys for the DeSmuME stylus. Standalone emulators use their own
-input profiles. Add their keyboard mappings for titles that require motion or
-touch gestures.
+OMNIS starts in a desktop window. **F11** toggles console mode. Use the arrow keys or a controller to browse the shelf, Enter or A to select, and Esc or B to go back. Choose **…** for game details and **+** to import. **Power** offers Quit, Sleep and Shut down. Exit games first.
 
-**Lounge** is the new interface in both window modes. Its Play screen opens to the last played game and recent covers.
-Use **Power** for **Quit OMNIS**, **Sleep**, or **Shut down**. Sleep suspends the
-Linux device and leaves OMNIS open. Shut down powers off the device. Save and
-exit any game before using these actions. Linux must permit suspend or shutdown
-for your session.
+**Settings → Gameplay → Play inside OMNIS** is on by default. Game details show **In OMNIS** for supported software cores. These include DeSmuME for DS, mGBA, Nestopia, Snes9x and Genesis Plus GX. The game runs in an isolated RetroArch process. A small native adapter sends its pixels to the app through shared memory. The release includes the adapter and the installer sets up SDL2.
 
-When artwork is available, the library looks it up by console and game filename
-in [Libretro's public covers](https://github.com/libretro/libretro-thumbnails).
-It caches the image locally. Lounge fills square cards edge to edge. Wide or tall covers keep their proportions over a soft background made from the same cover. A PNG, JPG or WebP next to the game with the same
-filename stem takes priority.
+- **Pause** with Esc, F1, Start + Select, the controller guide button, a right click or a tap in the top right corner. The game stays visible behind the menu. Change volume, picture scaling, keyboard bindings, performance display or the DS screen layout. Choose **Resume** to continue or **Save and exit** to request a resume point. Some cores lack save states. Keep an in-game save too.
+- **Settings → Keyboard** has QWERTY, AZERTY and QWERTZ presets. Select a control and press a key to customize it. Assigning a key already in use swaps the two controls. The keyboard stays active with controllers attached. Up to four SDL controllers can provide input when the core and game support multiplayer.
+- **Settings → Gameplay → Performance** places FPS in any corner. Select **FPS + frame time** for average milliseconds per emulated frame. This measures core iterations over the last second. The panel and monitor can refresh at different rates.
+- **Nintendo DS** uses JIT where available and native internal resolution. Choose Compatibility for games that have problems with JIT. Audio starts at 80 ms. Try 96 or 128 ms for crackling, or 48 or 64 ms for delayed sound. Processor and buffer changes apply at next launch. Tap the lower screen directly or use I/J/K/L and Space by default.
+- **Standalone emulators and other cores** open their own windows and control their own menus and input. This includes standalone melonDS for split displays, Azahar, Dolphin and PCSX2. Already played games keep their engine and save path. If your DS game uses standalone melonDS, choose **… → Use RetroArch** when DeSmuME is installed to use the in-window player. These two engines keep separate saves.
+
+OMNIS looks up covers in [Libretro's public collection](https://github.com/libretro/libretro-thumbnails) by platform and filename and caches them. Home fits each cover to its proportions. For custom artwork next to `Example.nds`, use `Example.png` for the cover and `Example.hero.jpg` for a wide background. PNG, JPG and WebP work for both. The respective limits are 5 and 12 MiB.
 
 ## Engine storage
 
@@ -73,15 +66,14 @@ provided by the distribution. External game files stay in their original folders
 On upgrade, the app hides recognized legacy emulator launchers in the user's
 application menu. Existing system packages remain available for legacy game
 profiles. To move to the private engine setup, rerun the install command for
-RetroArch and choose **Engines → Set up private engines** for standalone engines.
+RetroArch and choose **Settings → Engines → Set up engines** for standalone engines.
 OMNIS copies existing Flatpak profiles when it first installs the private
 version. Standalone engines still own their game windows and any required
 firmware, BIOS or first-run setup.
 
 ## Uninstall
 
-Exit OMNIS before using the terminal commands. You can also open **Settings →
-Uninstall OMNIS**.
+Exit OMNIS before using the terminal commands. You can also open **Settings → System → Uninstall OMNIS**.
 
 - Keep the library, inbox, games and saves.
 
@@ -101,7 +93,7 @@ place. Legacy desktop entries hidden by OMNIS are restored.
 
 ## Updates
 
-The app checks the public GitHub stable channel on startup. **Settings → Check for updates** checks manually. **Update & restart** downloads an available release, verifies the archive against the GitHub asset digest, stages the runtime and restarts the installed launcher. Finish games and installations first. View **Update log** or **Installation log** in the app. Updates replace OMNIS only. System dependencies and emulator updates remain with APT and Flatpak.
+The app checks the public GitHub stable channel on startup. **Settings → Updates → Check for updates** checks manually. **Update & restart** downloads an available release, verifies the archive against the GitHub asset digest, stages the runtime and restarts the installed launcher. Finish games and installations first. View **Update log** or **Installation log** in the app. Updates replace OMNIS only. System dependencies and emulator updates remain with APT and Flatpak.
 
 The previous application is retained at ~/.local/share/omniplay-app.previous after an in-app update. If launch fails, close OMNIS and reinstall a known working release. See the uninstall commands above for removal.
 
@@ -113,10 +105,10 @@ The installer pins the Flathub remote signing key digest and uses Flatpak GPG ve
 
 ## Prove the setup in two minutes
 
-1. Choose **Add Beacon** on Home or Import. The details should say RetroArch and mgba. If they do not, check Engines. A custom standalone mGBA override takes precedence for new entries. Switch Beacon to RetroArch in game details.
-2. Select Play. Use the D-pad to move the white square onto the orange one. Each pickup adds a marker. Beacon is a small emulation test built for mGBA. It has no vendor boot logo and may fail with strict BIOS boot.
-3. Press Start + Select for the RetroArch quick menu, or F1. Choose Quit RetroArch from the main menu or use L1 + R1 + Start + Select. Use your controller's mapped RetroPad buttons. Save in-game first where possible.
-4. Check for **Resume**, open another game, then resume Beacon. An existing auto-state file enables Resume. A changed file triggers a save notice. Only the core can verify whether loading succeeds. Inspect Settings → Last game log if a state is rejected.
+1. Choose **+ → Add Beacon**. Look for **In OMNIS** in game details. If necessary, check Settings → Engines for mGBA.
+2. Select Play. Move the white square onto the orange one with the D-pad or arrow keys.
+3. Press Esc or Start + Select and choose **Save and exit**. Confirm and wait for the game to close.
+4. Check for **Resume**, open another game, then resume Beacon. An existing auto-state file enables Resume. A changed file triggers a save notice. Only the core can verify whether loading succeeds. Inspect Settings → System → Last game log if a state is rejected.
 
 ## Add games
 
@@ -147,16 +139,16 @@ PKG files are catalog entries. Use compatible installed entry points for playabl
 
 Managed mode is selected for new games when a matching native core exists and there is no custom override. Previously played standalone titles retain their route. The runner is pinned after launch. Switching runners does not migrate saves. Put custom native cores in a trusted directory and export OMNIPLAY_CORES before launching if needed.
 
-Managed sessions request fullscreen, VSync, original aspect ratio, periodic SRAM flush every ten seconds and auto-state on normal exit. Sharp fit, integer scaling and smooth filtering are available under Settings. Choose integer for crisp pixel grids, sharp fit to fill more of the screen and smooth fit for softer edges. Standalone engines own their resolution, frame pacing, input, pause and save options.
+Managed sessions request a save RAM flush every ten seconds and an automatic state on normal exit. Sharp fit, integer scaling and smooth filtering are available under Settings. Choose integer for crisp pixel grids, sharp fit to fill more of the screen and smooth fit for softer edges. Standalone engines own their resolution, frame pacing, input, pause and save options.
 
 The library, logs and managed sessions live under ~/.local/share/omniplay. Back up the entire directory while games are closed. Sessions are keyed by absolute game path and system. Moving a ROM or changing a mount path changes its save location. The previous checkpoint is copied before a managed launch. Recover previous session restores that copy and retains the displaced state as before-restore.auto. Start fresh skips loading for one launch. Neither action deletes normal save files, but older states may carry older in-game memory. Core updates, overrides, unsupported serialization and hardcore modes can invalidate states. Keep normal in-game saves. Force stop, crashes and power loss can discard progress. Only one emulator session runs at once.
 
 ## Dock and controllers
 
-Settings → Pair controllers scans for nearby devices for seven seconds. Choose a recognized device to pair, trust and connect. Press a button on each. Controllers requiring a PIN or a separate pairing agent may need system setup. Standard-mapped gamepads can navigate with stick or D-pad, A selects, B returns, LB/RB switch tabs. Use left/right on focused selectors. The arcade demo supports two pads or arrows and W/S. Start or Space pauses. Gamepad order may include the integrated controller. For local multiplayer, assign the desired ports in the emulator and use a game that supports local players.
+Settings → Controllers → Pair controllers scans for nearby devices for seven seconds. Choose a recognized device to pair, trust and connect. Press a button on each. Controllers requiring a PIN or a separate pairing agent may need system setup. Standard-mapped gamepads can navigate with stick or D-pad, A selects, B returns, LB/RB switch tabs. Use left/right on focused selectors. The arcade demo supports two pads or arrows and W/S. Start or Space pauses. Gamepad order may include the integrated controller. For local multiplayer, assign the desired ports in the emulator and use a game that supports local players.
 
 Auto layout checks Linux DRM connectors for external HDMI or DisplayPort and enlarges the launcher when detected. Settings cycles auto, TV and handheld. Linux controls display routing, audio and refresh rate. Set the TV as primary or mirror before launching. Start with 1080p at 60 Hz. Exit a game before docking or undocking. The launcher cannot guarantee seamless display migration for a running emulator.
 
 ## Development
 
-Use python3 -m unittest discover -s tests for the core suite. Run python3 package.py to produce the Linux ZIP and checksum. The release workflow tests and builds pushes that change VERSION on main. Change VERSION and CHANGELOG.md together. A fresh version is required for every published release. The diagnostic --no-browser option runs the backend alone for automated tests. Keep its temporary token private.
+Use python3 -m unittest discover -s tests for the core suite. To build from source on Linux x86-64, install a C compiler and libc headers. Run python3 package.py to compile bridge.c and produce the Linux ZIP and checksum. The release workflow tests and builds pushes that change VERSION on main. Change VERSION and CHANGELOG.md together. A fresh version is required for every published release. The diagnostic --no-browser option runs the backend alone for automated tests. Keep its temporary token private.

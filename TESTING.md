@@ -1,4 +1,10 @@
-# Verification • Linux 0.3.0
+# Linux 0.7.0
+
+Run `python3 tests/qt_window.py` and `python3 tests/qt_playback.py` with PyQt6 WebEngine, QtTest, SDL2, RetroArch and the mGBA core. Use `python3 tests/qt_playback.py /path/to/your/homebrew.nds` for DeSmuME. Use an ordinary desktop or QT_QPA_PLATFORM=offscreen. Source checkouts need a C compiler and libc headers.
+
+The native check uses a temporary library and verifies visible game focus, keyboard input, a stopped emulation counter with the pause menu open, a HUD change, continued emulation and a clean exit with a new checkpoint. The separate real_engine test checks resume and switching games. The Linux development run used an offscreen Qt window, Beacon and an idle DS test program. An SDL dummy output exercised DS audio timing. Real speakers, Bluetooth hardware, GPU load, commercial titles and docked handhelds need hardware checks.
+
+## Earlier verification • Linux 0.3.0
 
 From the source directory, run the following with Python 3.10 or later.
 

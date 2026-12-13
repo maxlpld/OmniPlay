@@ -120,3 +120,46 @@ class ConsolePowerTests(unittest.TestCase):
                 self.assertIn("Icon=applications-games\n", entry.read_text())
             self.assertNotIn("--console", entries[0].read_text())
             self.assertIn("--console", entries[1].read_text())
+
+
+class PlaybackTests(unittest.TestCase):
+    def test_validation(self):
+        import managed
+
+        for changes in (
+            {"volume": -2},
+            {"hud": "north"},
+            {"buffer": 2},
+            {"keys": {"x": "A"}},
+            {"keys": {**managed.CONTROLS, "b": "X"}},
+            {"cpu": "invalid"},
+        ):
+            with self.assertRaises(ValueError):
+                managed.preferences(changes)
+        self.assertEqual(managed.preferences({"hud": "tr"})["hud"], "tr")
+
+    def test_bridge_uses_existing_save_path_and_private_options(self):
+        import managed
+
+        with TemporaryDirectory() as root, patch(
+            "managed.locate", return_value=("retroarch", "desmume_libretro.so")
+        ):
+            root = Path(root)
+            game = {"path": "/games/title.nds", "system": "nds"}
+            cmd = managed.plan(
+                root,
+                game,
+                "sharp",
+                fullscreen=False,
+                embedded=True,
+                prefs={"buffer": 96},
+            )
+            cfg = managed.folder(root, game) / "session.cfg"
+            self.assertIn('video_driver = "null"', cfg.read_text())
+            self.assertIn('audio_latency = "96"', cfg.read_text())
+            self.assertIn('global_core_options = "true"', cfg.read_text())
+            self.assertIn(
+                'desmume_cpu_mode = "jit"', cfg.with_name("integrated.cfg").read_text()
+            )
+            self.assertIn(str(cfg.parent / "saves"), cfg.read_text())
+            self.assertNotIn("-f", cmd)

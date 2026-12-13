@@ -9,7 +9,10 @@ if [[ ${1:-} == --no-launch ]]; then
   shift
 fi
 sudo apt-get update
-packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez)
+packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez libsdl2-2.0-0)
+if ! /usr/bin/python3 -c 'import managed,sys; sys.exit(not managed.BUNDLED_BRIDGE)' 2>/dev/null; then
+    packages+=(gcc libc6-dev)
+fi
 engines=(retroarch libretro-mgba libretro-nestopia libretro-snes9x)
 for extra in retroarch-assets retroarch-joypad-autoconfig libretro-core-info libretro-genesisplusgx libretro-desmume libretro-mupen64plus-next; do
   if apt-cache show "$extra" 2>/dev/null | grep '^Package:' >/dev/null; then
@@ -51,6 +54,7 @@ if ! mv -T "$staging/files" "$engine_store/native"; then
 fi
 rm -rf -- "$staging"
 trap - EXIT
+/usr/bin/python3 -c 'from pathlib import Path; import managed; managed.bridge_path(Path.home()/".local/share/omniplay")'
 bash install.sh "$@"
 touch "$HOME/.local/share/omniplay-app/.provision"
 if [[ $launch == true ]]; then

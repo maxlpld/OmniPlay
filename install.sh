@@ -6,7 +6,7 @@ command -v python3 >/dev/null || { echo 'Install Python 3 first.'; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3,10), "Python 3.10+ required"'
 app="$HOME/.local/share/omniplay-app"
 mkdir -p "$app/web" "$app/licenses" "$HOME/.local/bin" "$HOME/.local/share/applications"
-install -m 644 *.py VERSION CHANGELOG.md README.md LICENSE "$app/"
+install -m 644 *.py bridge.c VERSION CHANGELOG.md README.md LICENSE "$app/"
 mkdir -p "$app/extras" "$HOME/Games/OmniPlay"
 install -m 644 extras/Beacon.gba "$app/extras/"
 install -m 644 web/* "$app/web/"

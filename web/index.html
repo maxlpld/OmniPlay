@@ -7,45 +7,69 @@
     <link rel="stylesheet" href="/style.css" />
     <script src="/app.js" defer></script>
   </head>
-  <body class="lounge">
+  <body>
+    <div id="sky" aria-hidden="true">
+      <canvas id="horizon" width="1920" height="1000"></canvas>
+      <div id="scene"></div>
+    </div>
     <header>
       <div class="brand">
-        <img id="brand-icon" src="/icon.png" alt="" /> OMNIS
+        <img id="brand-icon" src="/icon.png" alt="" />OMNIS
       </div>
-      <nav id="nav">
-        <button data-view="home" class="active">Home</button
-        ><button data-view="library">Library</button
-        ><button data-view="systems">Consoles</button
-        ><button data-view="import">Import</button
-        ><button data-view="engines">Engines</button
-        ><button data-view="settings">Settings</button>
+      <nav id="nav" aria-label="Main">
+        <button data-view="home" class="active">Home</button>
+        <button data-view="library">Library</button>
+        <button data-view="systems">Consoles</button>
+        <button
+          data-view="import"
+          title="Import games"
+          aria-label="Import games"
+          data-icon="plus"
+        ></button>
       </nav>
       <div class="status">
-        <span id="pad">○ Controller</span
-        ><button
-          id="fullscreen"
-          title="Switch desktop / console (F11)"
-          aria-label="Switch desktop / console"
-        >
-          ⛶
-        </button>
-        <button id="power" data-power-menu>Power</button>
+        <button
+          data-find
+          title="Search library"
+          aria-label="Search library"
+          data-icon="search"
+        ></button>
+        <button
+          data-view="settings"
+          title="Settings"
+          aria-label="Settings"
+          data-icon="gear"
+        ></button>
+        <button
+          data-power-menu
+          id="power"
+          title="Power"
+          aria-label="Power"
+          data-icon="power"
+        ></button>
+        <time id="clock"></time>
       </div>
     </header>
     <aside id="tasks" hidden></aside>
     <div id="running" hidden></div>
-    <main id="main" aria-live="polite"><p>Opening local library…</p></main>
+    <main id="main"><p>Opening your library…</p></main>
     <footer>
-      <div>
-        <b>Tab / Arrows</b> Navigate <b>Enter</b> Select <b>Esc</b> Back
-        <b>F11</b> Switch window mode
-      </div>
-      <div id="version"></div>
+      <span id="pad"></span><span id="hints"></span
+      ><span id="version" hidden></span>
     </footer>
+    <section id="pause" hidden aria-label="Paused game">
+      <img id="frozen" alt="" />
+      <div id="quick"></div>
+    </section>
     <div id="toast" role="status" hidden></div>
     <dialog id="modal">
       <div id="modalBody"></div>
-      <button id="closeModal">Close</button>
+      <button
+        id="closeModal"
+        data-icon="close"
+        aria-label="Close"
+        title="Close"
+      ></button>
     </dialog>
   </body>
 </html>

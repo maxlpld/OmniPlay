@@ -1,7 +1,7 @@
 """Native RetroArch integration. Keep saves independent of the launcher database."""
 
 from pathlib import Path
-import os, shutil, hashlib, sysconfig
+import os, shutil, hashlib, sysconfig, mmap, tempfile, subprocess
 
 CORES = dict(
     gb="mgba",
@@ -60,7 +60,8 @@ def checkpoint(root, g):
         return 0
 
 
-def plan(root, g, profile, cold=False, fullscreen=True):
+def plan(root, g, profile, cold=False, fullscreen=True, *, prefs=None, embedded=False):
+    prefs = preferences(prefs)
     exe, core = locate(g["system"], root) or (None, None)
     if not core:
         raise ValueError("Install native RetroArch and a compatible core first.")
@@ -152,15 +153,59 @@ def plan(root, g, profile, cold=False, fullscreen=True):
                 if (private / relative).is_dir():
                     settings[key] = private / relative
                     break
+    if embedded:
+        settings.update(
+            load_dummy_on_core_shutdown=False,
+            quit_on_close_content=1,
+            video_driver="null",
+            input_driver="null",
+            input_joypad_driver="null",
+            pause_nonactive=False,
+            video_fullscreen=False,
+            video_threaded=False,
+            input_menu_toggle_gamepad_combo=0,
+            input_quit_gamepad_combo=0,
+            audio_sync=True,
+            audio_rate_control=True,
+            audio_out_rate=48000,
+            audio_latency=prefs["buffer"],
+            audio_enable=True,
+            video_refresh_rate=60,
+            audio_max_timing_skew=0.0,
+            video_vsync=False,
+            run_ahead_enabled=False,
+            rewind_enable=False,
+            network_cmd_enable=False,
+            stdin_cmd_enable=False,
+            auto_remaps_enable=False,
+        )
     if Path(core).name == "desmume_libretro.so":
         options = base / "core-options.cfg"
-        if not options.exists():
-            options.write_text(
-                'desmume_pointer_type = "touch"\n'
-                'desmume_pointer_device = "r-stick"\n'
-                'desmume_pointer_device_r = "emulated"\n'
-            )
+
+        values = dict(
+            desmume_pointer_type="touch",
+            desmume_pointer_device="r-stick",
+            desmume_pointer_device_r="emulated",
+            desmume_cpu_mode=prefs["cpu"],
+            desmume_num_cores="2" if (os.cpu_count() or 1) >= 4 else "1",
+            desmume_internal_resolution="256x192",
+            desmume_frameskip="0",
+        )
+        if embedded:
+            values.update(desmume_screens_layout="top/bottom", desmume_screens_gap="0")
+        text = options.read_text() if options.is_file() else ""
+        if embedded:
+            options = base / "integrated.cfg"
+        lines = [
+            line
+            for line in text.splitlines()
+            if line.split("=", 1)[0].strip() not in values
+        ]
+        lines.extend(f'{k} = "{v}"' for k, v in values.items())
+        options.write_text("\n".join(lines) + "\n")
         settings["core_options_path"] = options
+        # Prevent a previous DeSmuME.opt from shadowing the per-session file.
+        settings["global_core_options"] = True
         settings["game_specific_options"] = False
     cfg = base / "session.cfg"
     cfg.write_text(
@@ -178,3 +223,183 @@ def plan(root, g, profile, cold=False, fullscreen=True):
         core,
         g["path"],
     ]
+
+
+
+SOFTWARE = {
+    "mgba",
+    "desmume",
+    "nestopia",
+    "snes9x",
+    "genesis_plus_gx",
+    "picodrive",
+    "fceumm",
+    "stella",
+    "handy",
+    "mednafen_pce_fast",
+}
+CONTROLS = dict(
+    b="Z",
+    y="A",
+    select="SHIFT",
+    start="ENTER",
+    up="UP",
+    down="DOWN",
+    left="LEFT",
+    right="RIGHT",
+    a="X",
+    x="S",
+    l="Q",
+    r="W",
+    l2="E",
+    r2="SPACE",
+    l3="R",
+    r3="T",
+    pen_up="I",
+    pen_down="K",
+    pen_left="J",
+    pen_right="L",
+)
+ALLOWED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") | {
+    "UP",
+    "DOWN",
+    "LEFT",
+    "RIGHT",
+    "ENTER",
+    "SHIFT",
+    "SPACE",
+    "CTRL",
+    "BACKSPACE",
+    "TAB",
+    ",",
+    ".",
+    "/",
+    ";",
+    "'",
+    "[",
+    "]",
+    "-",
+    "=",
+    "\\",
+    "<",
+    "Ö",
+    "Ä",
+    "Ü",
+    "É",
+    "È",
+    "À",
+    "Ç",
+}
+DEFAULTS = {
+    "keys": CONTROLS,
+    "hud": "off",
+    "stats": "fps",
+    "buffer": 80,
+    "cpu": "jit",
+    "volume": 100,
+    "embedded": True,
+}
+
+
+def preferences(data=None):
+    if data is not None and not isinstance(data, dict):
+        raise ValueError("Invalid preferences.")
+    p = {**DEFAULTS, **(data or {})}
+    keys = p["keys"]
+    if (
+        not isinstance(keys, dict)
+        or keys.keys() != CONTROLS.keys()
+        or any(not isinstance(v, str) or v not in ALLOWED for v in keys.values())
+        or len(set(keys.values())) != len(keys)
+    ):
+        raise ValueError("Choose distinct keys for each control.")
+    if (
+        p["hud"] not in ("off", "tl", "tr", "bl", "br")
+        or p["stats"] not in ("fps", "full")
+        or p["buffer"] not in (48, 64, 80, 96, 128)
+        or p["cpu"] not in ("jit", "interpreter")
+        or type(p["volume"]) is not int
+        or not 0 <= p["volume"] <= 100
+        or type(p["embedded"]) is not bool
+    ):
+        raise ValueError("Invalid playback settings.")
+    return {k: p[k] for k in DEFAULTS}
+
+
+# The game runs in RetroArch's process. Forward the libretro ABI to the
+# original core. Shared memory holds only the latest frame and input snapshot.
+# Release builds carry the Linux adapter here so the fixed list of files
+# in earlier updaters also delivers it. Source checkouts compile bridge.c.
+BUNDLED_BRIDGE = b""
+
+
+def compile_bridge(output):
+    subprocess.run(
+        [
+            "cc",
+            "-O2",
+            "-std=gnu11",
+            "-shared",
+            "-fPIC",
+            "-Wl,-z,relro,-z,now",
+            "-o",
+            str(output),
+            str(Path(__file__).with_name("bridge.c")),
+            "-ldl",
+        ],
+        check=True,
+        timeout=30,
+    )
+
+
+def bridge_path(root, build=True):
+    import base64
+
+    binary = base64.b64decode(BUNDLED_BRIDGE, validate=True)
+    digest = hashlib.sha256(
+        binary or Path(__file__).with_name("bridge.c").read_bytes()
+    ).hexdigest()[:16]
+    target = root / "engines/native" / ("omnis-" + digest + "_libretro.so")
+    if not build:
+        return target
+    if target.is_file() and (not binary or target.read_bytes() == binary):
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+        output = Path(temp) / target.name
+        if binary:
+            output.write_bytes(binary)
+        else:
+            compile_bridge(output)
+        output.replace(target)
+    return target
+
+
+class Surface:
+    def __init__(self, path, cmd, prefs):
+        core = cmd[-2]
+        cmd[-2] = str(bridge_path(path))
+        self.fd = os.memfd_create("omnis-frame")
+        try:
+            os.ftruncate(self.fd, 4096 + 16777216)
+            self.memory = mmap.mmap(self.fd, 0)
+        except Exception:
+            os.close(self.fd)
+            raise
+        self.env = {"OMNIS_CORE": core, "OMNIS_FRAME": str(self.fd)}
+        self.words = memoryview(self.memory).cast("I")
+        self.words[7] = prefs["volume"]
+        self.paused = False
+        self.closing = False
+
+    def close(self):
+        if self.fd < 0:
+            return
+        os.close(self.fd)
+        self.fd = -1
+        self.words.release()
+        self.memory.close()
+
+    def __del__(self):
+        if hasattr(self, "words"):
+            self.close()

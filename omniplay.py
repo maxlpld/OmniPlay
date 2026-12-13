@@ -155,6 +155,8 @@ class Console:
         self.last_exit = None
         self.provision = Provision(lib.path, lib.db["overrides"])
         self.updates = Updates(lib.path, ROOT, VERSION)
+        self.native_ui = False
+        self.surface = None
         self.screen = False
         self.window_mode = lib.db.get("window_mode", "desktop")
         self.uninstall_mode = None
@@ -241,8 +243,15 @@ class Console:
         if g.get("last_played") or SYSTEMS[g["system"]][1] in self.lib.db["overrides"]:
             return "standalone"
         options = play_settings.settings(self.lib.db.get("play_settings"))
-        if g["system"] == "nds" and (
-            options["device"] != "pc" or options["layout"] != "auto"
+        if (
+            g["system"] == "nds"
+            and (options["device"] != "pc" or options["layout"] != "auto")
+            and not (
+                self.native_ui
+                and "nds" in available
+                and managed.preferences(self.lib.db.get("playback"))["embedded"]
+                and not play_settings.layout_plan(options, self.displays)[1]
+            )
         ):
             if ds_standalone is None:
                 ds_standalone = bool(
@@ -292,6 +301,7 @@ class Console:
             }
             self.proc = None
             self.active = None
+            self.surface = None
 
     def status(self):
         self.reap()
@@ -308,6 +318,9 @@ class Console:
             active=self.active,
             displays=self.displays,
             window_mode=self.window_mode,
+            integrated=bool(self.surface),
+            paused=bool(self.surface and self.surface.paused),
+            closing=bool(self.surface and self.surface.closing),
             play_hint=self.play_hint,
             install=self.install_state(),
             update=self.updates.info,
@@ -354,6 +367,9 @@ class Console:
             "supported": managed.CORES,
             "profile": self.lib.db.get("profile", "sharp"),
             "play_settings": options,
+            "playback": managed.preferences(self.lib.db.get("playback")),
+            "key_defaults": managed.CONTROLS,
+            "integrated_cores": sorted(managed.SOFTWARE),
             "adapters": {k: v[1] for k, v in SYSTEMS.items()},
             "managed": self.managed,
             "active": self.active,
@@ -424,18 +440,41 @@ class Console:
         )
         options = play_settings.settings(self.lib.db.get("play_settings"))
         rectangles, patch, env = [], None, None
+        surface = None
+        extra = {}
         self.play_hint = ""
         if self.managed:
-            if g["system"] == "nds" and options["device"] != "pc":
-                self.play_hint = "This title uses RetroArch. Choose standalone melonDS for dual-display play."
+            prefs = managed.preferences(self.lib.db.get("playback"))
+            core = managed.locate(g["system"], self.lib.path)
+            if not core:
+                raise ValueError("Install the original core to access this game.")
+            core_name = Path(core[1]).stem.removesuffix("_libretro")
+            embed = (
+                self.native_ui and prefs["embedded"] and core_name in managed.SOFTWARE
+            )
+            if (
+                embed
+                and not managed.BUNDLED_BRIDGE
+                and not shutil.which("cc")
+                and not managed.bridge_path(self.lib.path, build=False).exists()
+            ):
+                raise ValueError(
+                    "Run the latest one-command installer to enable in-window playback, or turn it off in Settings → Gameplay."
+                )
             self.before = managed.checkpoint(self.lib.path, g)
             cmd = managed.plan(
                 self.lib.path,
                 g,
                 self.lib.db.get("profile", "sharp"),
                 cold,
-                fullscreen=self.window_mode == "console",
+                fullscreen=not embed and self.window_mode == "console",
+                prefs=prefs,
+                embedded=embed,
             )
+            core_file = Path(cmd[-2]).name
+            if embed:
+                surface = managed.Surface(self.lib.path, cmd, prefs)
+                extra["pass_fds"] = (surface.fd,)
             mode = "managed"
             if Path(cmd[0]) == self.lib.path / "engines/native/usr/bin/retroarch":
                 profile = self.lib.path / "engines/profiles/retroarch"
@@ -489,6 +528,8 @@ class Console:
             )
             if rectangles and mode == "native":
                 env = {**os.environ, "QT_QPA_PLATFORM": "xcb"}
+        if surface:
+            env = {**(env or os.environ), **surface.env}
         try:
             with (self.lib.path / "game.log").open("w") as log:
                 print(repr(cmd), file=log, flush=True)
@@ -500,11 +541,15 @@ class Console:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                     env=env,
+                    **extra,
                 )
         except OSError:
+            if surface:
+                surface.close()
             if patch:
                 patch.restore()
             raise
+        self.surface = surface
         self.layout_patch = patch
         if rectangles:
             with (self.lib.path / "game.log").open("a") as log:
@@ -516,13 +561,28 @@ class Console:
                     self.play_hint = "Automatic placement unavailable. Move emulator windows manually."
         g["runner"] = "managed" if self.managed else "standalone"
         if self.managed:
-            g["core"] = Path(cmd[-2]).name
+            g["core"] = core_file
         self.active = gid
         self.started = time.time()
         self.last_exit = None
         g["last_played"] = self.started
         self.lib.save()
         return {"active": gid, "mode": mode}
+
+    def session(self, action):
+        surface = self.surface
+        if not surface or surface.closing or action not in ("pause", "resume", "exit"):
+            raise ValueError("No matching in-window session.")
+        if action == "pause" and not surface.paused:
+            surface.words[4] = 1
+            surface.paused = True
+            surface.pause_time = time.monotonic()
+        elif action in ("resume", "exit"):
+            if surface.paused:
+                self.started += time.monotonic() - surface.pause_time
+            surface.closing = action == "exit"
+            surface.words[4] = 2 if surface.closing else 0
+            surface.paused = False
 
     def stop(self):
         self.reap()
@@ -640,6 +700,22 @@ def handler(console, token):
                         data = console.state()
                     elif path == "/api/status":
                         data = console.status()
+                    elif path.startswith("/api/banner/"):
+                        g = console.lib.game(path.split("/")[-1])
+                        if g:
+                            for ext, mime in (
+                                (".jpg", "image/jpeg"),
+                                (".webp", "image/webp"),
+                                (".png", "image/png"),
+                            ):
+                                banner = Path(g["path"]).with_suffix(".hero" + ext)
+                                if (
+                                    banner.is_file()
+                                    and not banner.is_symlink()
+                                    and banner.stat().st_size <= 12 * 1024**2
+                                ):
+                                    return self.reply(200, banner.read_bytes(), mime)
+                        return self.reply(204, b"", "application/octet-stream")
                     elif path.startswith("/api/cover/"):
                         g = console.lib.game(path.split("/")[-1])
                         if g:
@@ -710,6 +786,24 @@ def handler(console, token):
                         if d.get("mode") not in ("desktop", "console"):
                             raise ValueError("Choose a window mode.")
                         console.window_mode = lib.db["window_mode"] = d["mode"]
+                        lib.save()
+                    elif path == "/api/session":
+                        if not console.active or d.get("id") != console.active:
+                            raise ValueError("Game changed.")
+                        console.session(d.get("action"))
+                    elif path == "/api/playback":
+                        prefs = managed.preferences(d)
+                        lib.db["playback"] = prefs
+                        lib.save()
+                        if console.surface:
+                            console.surface.words[7] = prefs["volume"]
+                    elif path == "/api/live-layout":
+                        if not console.surface or not console.surface.paused:
+                            raise ValueError("Pause the game first.")
+                        opts = play_settings.settings(lib.db.get("play_settings"))
+                        lib.db["play_settings"] = play_settings.settings(
+                            {**opts, "ratio": float(d["ratio"]), "layout": d["layout"]}
+                        )
                         lib.save()
                     elif path == "/api/play-settings":
                         if console.active:

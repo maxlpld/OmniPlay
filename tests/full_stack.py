@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("dialog [data-play]").click()
             page.locator("#running").wait_for()
             page.locator("#running").wait_for(state="hidden")
-            page.get_by_text("▶ Resume", exact=True).wait_for()
+            page.get_by_text("Resume", exact=True).wait_for()
             if os.environ.get("PREVIEW"):
                 page.wait_for_timeout(5700)
                 page.screenshot(path=os.environ["PREVIEW"])

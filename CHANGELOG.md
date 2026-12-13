@@ -1,3 +1,13 @@
+## Linux 0.7.0
+
+- New Home with a horizontal cover shelf, game artwork, search, settings sidebar and contextual menus in desktop and console modes.
+- Play supported software cores directly inside OMNIS. Use Esc, F1 or Start + Select for the pause menu. Change options while paused and choose Resume or Save and exit.
+- QWERTY, AZERTY and QWERTZ keyboard presets, individual remapping, controller support, volume, four FPS display positions and average frame time.
+- In-window DS uses DeSmuME with adjustable dual screens, JIT where supported, frame pacing and selectable audio buffering.
+- The Linux x86-64 installer and in-app update include the native player adapter.
+
+Existing games keep their engine and saves. Standalone engines and hardware-rendered cores still use their own windows, menus and input settings. New keyboard and overlay features apply to games marked In OMNIS.
+
 ## Linux 0.6.0
 
 - OmniPlay is now OMNIS. The app header and window use the same icon name as the desktop launcher.
