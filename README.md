@@ -1,4 +1,6 @@
-# OmniPlay for Linux
+# OMNIS for Linux
+
+OMNIS is the new name for OmniPlay. Existing installations keep their library, saves, install paths and update channel.
 
 A fullscreen, controller-friendly game library for Linux handhelds and living-room PCs. Launch games locally, switch systems and resume supported RetroArch sessions. No browser, account or remote game server required.
 
@@ -10,11 +12,11 @@ For Ubuntu 26.04 x86-64 with Universe enabled, close the previous app and run th
 curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-desktop.sh | bash
 ```
 
-The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OmniPlay for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OmniPlay later from Applications → OmniPlay. Reinstalling keeps your library, games and saves.
+The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OMNIS for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OMNIS later from Applications → OMNIS. Reinstalling keeps your library, games and saves.
 
 ## Wii Remotes
 
-Open **Settings → Wii Remotes** and choose the player count. OmniPlay configures Dolphin for real remotes and continuous scanning on the next Wii launch. Turn on Linux Bluetooth, start a game, and press the red SYNC button on the remote. With a USB DolphinBar, select mode 4 and sync the remote to the bar. Use an infrared bar above or below the screen for pointer games and match its position in Settings. Nunchuk, Classic Controller and MotionPlus connect to the real remote directly. The Balance Board has its own toggle and SYNC button. Adapter and accessory support can vary. The in-app guide covers both connection methods.
+Open **Settings → Wii Remotes** and choose the player count. OMNIS configures Dolphin for real remotes and continuous scanning on the next Wii launch. Turn on Linux Bluetooth, start a game, and press the red SYNC button on the remote. With a USB DolphinBar, select mode 4 and sync the remote to the bar. Use an infrared bar above or below the screen for pointer games and match its position in Settings. Nunchuk, Classic Controller and MotionPlus connect to the real remote directly. The Balance Board has its own toggle and SYNC button. Adapter and accessory support can vary. The in-app guide covers both connection methods.
 
 ## Handheld and TV
 
@@ -22,11 +24,11 @@ In **Settings → DS & 3DS screens**, choose **ASUS ROG Ally** or **Other Linux 
 
 - **Handheld alone:** Automatic chooses a layout from the active display orientation. On a landscape display, melonDS can follow which screen the game uses most. Azahar emphasizes the top screen. Choose balanced, stacked, or the screen to emphasize. Azahar also accepts a 1×–4× ratio.
 - **Extended desktop:** Choose **Top on TV · touch on handheld** or **Both screens on TV**. Connect the TV and choose Extend in Linux before launching. Charging and mirrored displays do not trigger split mode. If your desktop uses generic display names or has multiple external outputs, choose the TV connector in Settings. Exit the game before docking, undocking or switching the layout.
-- **Engines:** Split mode uses standalone melonDS 1.x or Azahar and X11/XWayland with XRandR and an EWMH window manager. Pure Wayland or a compositor which rejects automatic window placement can fall back to a single display or require manually moving the windows. Previously played RetroArch DS games keep their runner and save path. Select standalone melonDS from the game's runner menu when you want split mode. Standalone and RetroArch saves are stored separately. Native melonDS needs a generated TOML configuration first. Use current Flathub builds for the tested configuration format. OmniPlay requests software rendering for split melonDS sessions to avoid the [second OpenGL context startup hang](https://github.com/melonDS-emu/melonDS/issues/2708). Other sessions use your saved renderer. Emulator-specific overrides may affect layouts.
+- **Engines:** Split mode uses standalone melonDS 1.x or Azahar and X11/XWayland with XRandR and an EWMH window manager. Pure Wayland or a compositor which rejects automatic window placement can fall back to a single display or require manually moving the windows. Previously played RetroArch DS games keep their runner and save path. Select standalone melonDS from the game's runner menu when you want split mode. Standalone and RetroArch saves are stored separately. Native melonDS needs a generated TOML configuration first. Use current Flathub builds for the tested configuration format. OMNIS requests software rendering for split melonDS sessions to avoid the [second OpenGL context startup hang](https://github.com/melonDS-emu/melonDS/issues/2708). Other sessions use your saved renderer. Emulator-specific overrides may affect layouts.
 
 ## First launch
 
-RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. Inside OmniPlay the main queue installs missing packages from the stable Flathub catalog for this user. The setup progress bar counts completed packages. Games already installed can be played while setup continues. Select **Engines → Set up missing consoles** to retry. Optional standalone packages such as Flycast use the Install button.
+RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. Inside OMNIS the main queue installs missing packages from the stable Flathub catalog for this user. The setup progress bar counts completed packages. Games already installed can be played while setup continues. Select **Engines → Set up missing consoles** to retry. Optional standalone packages such as Flycast use the Install button.
 
 | Console | First-run download |
 | --- | --- |
@@ -41,7 +43,7 @@ Games, BIOS, keys and proprietary firmware are not included. Individual emulator
 
 ## Desktop or console mode
 
-OmniPlay opens as a window on a fresh installation. Use **F11** or **Settings →
+OMNIS opens as a window on a fresh installation. Use **F11** or **Settings →
 Switch desktop / console** to change modes. Use **Tab**, the arrow keys, **Enter**
 and **Esc** to navigate without a mouse. In managed games, **F1** opens the
 emulator menu and **Esc** exits the game. Settings shows the keyboard bindings,
@@ -49,15 +51,21 @@ including the keys for the DeSmuME stylus. Standalone emulators use their own
 input profiles. Add their keyboard mappings for titles that require motion or
 touch gestures.
 
+**Lounge** is the new interface in both window modes. Its Play screen opens to the last played game and recent covers.
+Use **Power** for **Quit OMNIS**, **Sleep**, or **Shut down**. Sleep suspends the
+Linux device and leaves OMNIS open. Shut down powers off the device. Save and
+exit any game before using these actions. Linux must permit suspend or shutdown
+for your session.
+
 When artwork is available, the library looks it up by console and game filename
 in [Libretro's public covers](https://github.com/libretro/libretro-thumbnails).
-It caches the image locally. A PNG, JPG or WebP next to the game with the same
+It caches the image locally. Lounge fills square cards edge to edge. Wide or tall covers keep their proportions over a soft background made from the same cover. A PNG, JPG or WebP next to the game with the same
 filename stem takes priority.
 
 ## Engine storage
 
 A fresh one-command install keeps the managed RetroArch executable and cores in
-`~/.local/share/omniplay/engines/native`. Flatpak installs started in OmniPlay use
+`~/.local/share/omniplay/engines/native`. Flatpak installs started in OMNIS use
 a private installation at `~/.local/share/omniplay/engines/flatpak` and private
 profiles under `engines/profiles`. Shared Linux libraries and services are
 provided by the distribution. External game files stay in their original folders.
@@ -66,14 +74,14 @@ On upgrade, the app hides recognized legacy emulator launchers in the user's
 application menu. Existing system packages remain available for legacy game
 profiles. To move to the private engine setup, rerun the install command for
 RetroArch and choose **Engines → Set up private engines** for standalone engines.
-OmniPlay copies existing Flatpak profiles when it first installs the private
+OMNIS copies existing Flatpak profiles when it first installs the private
 version. Standalone engines still own their game windows and any required
 firmware, BIOS or first-run setup.
 
 ## Uninstall
 
-Exit OmniPlay before using the terminal commands. You can also open **Settings →
-Uninstall OmniPlay**.
+Exit OMNIS before using the terminal commands. You can also open **Settings →
+Uninstall OMNIS**.
 
 - Keep the library, inbox, games and saves.
 
@@ -81,21 +89,21 @@ Uninstall OmniPlay**.
   ~/.local/bin/omniplay --uninstall
   ```
 
-- Remove the app and trash all OmniPlay data, including the inbox and saves.
+- Remove the app and trash all OMNIS data, including the inbox and saves.
 
   ```bash
   ~/.local/bin/omniplay --uninstall --remove-data
   ```
 
 Both options remove the app and private engine binaries. Imported games living
-outside OmniPlay, and shared emulator packages installed separately, stay in
-place. Legacy desktop entries hidden by OmniPlay are restored.
+outside OMNIS, and shared emulator packages installed separately, stay in
+place. Legacy desktop entries hidden by OMNIS are restored.
 
 ## Updates
 
-The app checks the public GitHub stable channel on startup. **Settings → Check for updates** checks manually. **Update & restart** downloads an available release, verifies the archive against the GitHub asset digest, stages the runtime and restarts the installed launcher. Finish games and installations first. View **Update log** or **Installation log** in the app. Updates replace OmniPlay only. System dependencies and emulator updates remain with APT and Flatpak.
+The app checks the public GitHub stable channel on startup. **Settings → Check for updates** checks manually. **Update & restart** downloads an available release, verifies the archive against the GitHub asset digest, stages the runtime and restarts the installed launcher. Finish games and installations first. View **Update log** or **Installation log** in the app. Updates replace OMNIS only. System dependencies and emulator updates remain with APT and Flatpak.
 
-The previous application is retained at ~/.local/share/omniplay-app.previous after an in-app update. If launch fails, close OmniPlay and reinstall a known working release. See the uninstall commands above for removal.
+The previous application is retained at ~/.local/share/omniplay-app.previous after an in-app update. If launch fails, close OMNIS and reinstall a known working release. See the uninstall commands above for removal.
 
 ## Package selection and trust
 

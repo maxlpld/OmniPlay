@@ -21,12 +21,12 @@ python3 - "$HOME/.local/share/applications/omniplay.desktop" "$HOME/.local/bin/o
 import sys
 from pathlib import Path
 path=sys.argv[2].replace('\\','\\\\').replace('"','\\"').replace('`','\\`').replace('$','\\$').replace('%','%%')
-Path(sys.argv[1]).write_text('[Desktop Entry]\nType=Application\nName=OmniPlay\nComment=Your local multi-console library\nExec="'+path+'"\nIcon=applications-games\nTerminal=false\nCategories=Game;\n')
+Path(sys.argv[1]).write_text('[Desktop Entry]\nType=Application\nName=OMNIS\nComment=Your local multi-console library\nExec="'+path+'"\nIcon=applications-games\nTerminal=false\nCategories=Game;\n')
 PYDESKTOP
 # Explicit opt-in; no automatic OS changes by default.
 if [[ ${1:-} == --autostart ]]; then
  mkdir -p "$HOME/.config/autostart"
  sed '/^Exec=/s/$/ --console/' "$HOME/.local/share/applications/omniplay.desktop" > "$HOME/.config/autostart/omniplay.desktop"
 fi
-printf '\nInstalled OmniPlay. Start: %s/.local/bin/omniplay\n' "$HOME"
+printf '\nInstalled OMNIS. Start: %s/.local/bin/omniplay\n' "$HOME"
 if ! command -v flatpak >/dev/null; then echo 'Optional: install Flatpak for the in-app engine installer.'; fi

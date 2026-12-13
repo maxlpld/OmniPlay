@@ -3,13 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OmniPlay</title>
+    <title>OMNIS</title>
     <link rel="stylesheet" href="/style.css" />
     <script src="/app.js" defer></script>
   </head>
-  <body>
+  <body class="lounge">
     <header>
-      <div class="brand"><span class="mark">◈</span> OmniPlay</div>
+      <div class="brand">
+        <img id="brand-icon" src="/icon.png" alt="" /> OMNIS
+      </div>
       <nav id="nav">
         <button data-view="home" class="active">Home</button
         ><button data-view="library">Library</button
@@ -27,6 +29,7 @@
         >
           ⛶
         </button>
+        <button id="power" data-power-menu>Power</button>
       </div>
     </header>
     <aside id="tasks" hidden></aside>
@@ -37,7 +40,7 @@
         <b>Tab / Arrows</b> Navigate <b>Enter</b> Select <b>Esc</b> Back
         <b>F11</b> Switch window mode
       </div>
-      <div>OmniPlay <span id="version"></span></div>
+      <div id="version"></div>
     </footer>
     <div id="toast" role="status" hidden></div>
     <dialog id="modal">

@@ -35,4 +35,4 @@ jobs:
           set -eu
           python3 package.py
           v=$(cat VERSION)
-          gh release create "v$v" dist/*.zip dist/*.sha256 dist/install-desktop.sh --target "$GITHUB_SHA" --title "OmniPlay $v for Linux" --notes-file CHANGELOG.md
+          gh release create "v$v" dist/*.zip dist/*.sha256 dist/install-desktop.sh --target "$GITHUB_SHA" --title "OMNIS $v for Linux" --notes-file CHANGELOG.md

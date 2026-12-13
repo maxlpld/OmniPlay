@@ -311,7 +311,7 @@ def uninstall(app, mode, check_lock=True):
 
     home = Path.home()
     if app != home / ".local/share/omniplay-app":
-        raise ValueError("Run uninstall from the installed OmniPlay launcher.")
+        raise ValueError("Run uninstall from the installed OMNIS launcher.")
     data = home / ".local/share/omniplay"
     lock = None
     if check_lock and data.is_dir():
@@ -321,7 +321,7 @@ def uninstall(app, mode, check_lock=True):
         except BlockingIOError:
             lock.close()
             raise ValueError(
-                "Quit OmniPlay before uninstalling from the terminal."
+                "Quit OMNIS before uninstalling from the terminal."
             ) from None
     try:
         if mode == "all":
@@ -352,7 +352,7 @@ def uninstall(app, mode, check_lock=True):
         for folder in (app, app.with_name("omniplay-app.previous")):
             if folder.is_dir() and not folder.is_symlink():
                 shutil.rmtree(folder)
-        print("OmniPlay uninstalled.")
+        print("OMNIS uninstalled.")
     finally:
         if lock:
             lock.close()
@@ -402,15 +402,22 @@ def restore_emulator_launchers():
 
 
 def migrate_desktop_entry():
-    entry = Path.home() / ".local/share/applications/omniplay.desktop"
-    if not entry.is_file() or entry.is_symlink():
-        return
-    lines = entry.read_text().splitlines()
-    if "Name=OmniPlay Console" not in lines:
-        return
-    for index, line in enumerate(lines):
-        if line == "Name=OmniPlay Console":
-            lines[index] = "Name=OmniPlay"
-        elif line.startswith("Exec=") and line.endswith('omniplay" --console'):
-            lines[index] = line.removesuffix(" --console")
-    entry.write_text("\n".join(lines) + "\n")
+    home = Path.home()
+    for directory in (home / ".local/share/applications", home / ".config/autostart"):
+        entry = directory / "omniplay.desktop"
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        lines = entry.read_text().splitlines()
+        legacy_names = ("Name=OmniPlay Console", "Name=OmniPlay")
+        if not any(name in lines for name in legacy_names):
+            continue
+        for index, line in enumerate(lines):
+            if line in legacy_names:
+                lines[index] = "Name=OMNIS"
+            elif (
+                directory.name == "applications"
+                and line.startswith("Exec=")
+                and line.endswith('omniplay" --console')
+            ):
+                lines[index] = line.removesuffix(" --console")
+        entry.write_text("\n".join(lines) + "\n")

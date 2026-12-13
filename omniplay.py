@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmniPlay local console. Qt application. No network listener beyond loopback."""
+"""OMNIS local console. Qt application. No network listener beyond loopback."""
 
 import argparse, contextlib, json, os, secrets, shutil, signal, subprocess, sys, threading, time, uuid
 from pathlib import Path
@@ -158,6 +158,7 @@ class Console:
         self.screen = False
         self.window_mode = lib.db.get("window_mode", "desktop")
         self.uninstall_mode = None
+        self.app_icon = b""
         self.cover_in_flight = 0
         self.cover_jobs = {}
         self.displays = []
@@ -550,6 +551,28 @@ class Console:
             or self.updates.info["phase"] in ("working", "restart")
         )
 
+    def device_power(self, action):
+        commands = {"sleep": "suspend", "shutdown": "poweroff"}
+        if action not in commands:
+            raise ValueError("Choose sleep or shutdown.")
+        self.reap()
+        if self.blocked() or self.uninstall_mode:
+            raise ValueError(
+                "Save and exit your game and let background tasks finish first."
+            )
+        result = subprocess.run(
+            ["systemctl", "--no-ask-password", commands[action]],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if result.returncode:
+            raise ValueError(
+                result.stderr.strip()
+                or "Linux could not change the device power state."
+            )
+
     def install(self, key):
         if self.blocked():
             raise ValueError("A task is already running.")
@@ -595,6 +618,10 @@ def handler(console, token):
             if not self.valid_host():
                 return self.reply(403, {"error": "Invalid host"})
             path = urlsplit(self.path).path
+            if path == "/icon.png":
+                if console.app_icon:
+                    return self.reply(200, console.app_icon, "image/png")
+                return self.reply(404, {"error": "Desktop icon unavailable"})
             static = {
                 "/": ("index.html", "text/html; charset=utf-8"),
                 "/app.js": ("app.js", "application/javascript"),
@@ -605,7 +632,7 @@ def handler(console, token):
                 return self.reply(200, (ROOT / "web" / f).read_bytes(), m)
             if not self.auth():
                 return self.reply(
-                    403, {"error": "Open the original OmniPlay launcher URL."}
+                    403, {"error": "Open the original OMNIS launcher URL."}
                 )
             try:
                 with console.lock:
@@ -753,6 +780,8 @@ def handler(console, token):
                         console.stop()
                     elif path == "/api/install":
                         console.install(d["id"])
+                    elif path == "/api/power":
+                        console.device_power(d.get("action"))
                     elif path == "/api/quit":
                         if console.blocked():
                             raise ValueError(
@@ -835,7 +864,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit(
-            "OmniPlay already running for this library. Return to its existing window."
+            "OMNIS already running for this library. Return to its existing window."
         )
     c = Console(lib)
     if a.console or a.desktop:
@@ -858,7 +887,7 @@ def main():
             c.install("defaults")
         c.updates.begin()
         return shell.run(server, c, url, c.window_mode == "console")
-    print(f"OmniPlay {VERSION}\nOpen: {url}", flush=True)
+    print(f"OMNIS {VERSION}\nOpen: {url}", flush=True)
 
     def terminate(*_):
         raise KeyboardInterrupt

@@ -16,11 +16,11 @@ install_omniplay() (
     trap 'rm -rf -- "$install_dir"' EXIT
     cd "$install_dir"
 
-    echo "Downloading OmniPlay $version…"
+    echo "Downloading OMNIS $version…"
     curl --fail --silent --show-error --location --retry 3 \
         --output "$archive" "$release/$archive"
     if ! printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status; then
-        echo 'OmniPlay download failed checksum verification.' >&2
+        echo 'OMNIS download failed checksum verification.' >&2
         exit 1
     fi
 

@@ -1,3 +1,11 @@
+## Linux 0.6.0
+
+- OmniPlay is now OMNIS. The app header and window use the same icon name as the desktop launcher.
+- OMNIS uses the Lounge design with a featured game and a cover gallery, with streamlined navigation in fullscreen. Square cards adapt to different cover proportions.
+- The Power menu offers Quit, Sleep and Shut down. Device power actions ask for confirmation and wait for games and background tasks to finish.
+
+This update keeps the existing install paths, library, and saves.
+
 ## Linux 0.5.0
 
 - Switch between a normal desktop window and fullscreen console mode with F11 or Settings.

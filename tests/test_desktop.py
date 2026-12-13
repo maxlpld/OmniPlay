@@ -71,3 +71,52 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse((data / "setup-v3").exists())
             self.assertTrue((data / "saves/save.srm").is_file())
             self.assertTrue(rom.exists())
+
+
+class ConsolePowerTests(unittest.TestCase):
+    def test_power_actions_use_systemd_and_protect_running_games(self):
+        from omniplay import Console, Library
+        from subprocess import CompletedProcess
+
+        with TemporaryDirectory() as root, patch(
+            "pathlib.Path.home", return_value=Path(root)
+        ), patch("omniplay.subprocess.run") as run:
+            console = Console(Library(Path(root) / "data"))
+            with self.assertRaisesRegex(ValueError, "Choose sleep or shutdown"):
+                console.device_power("unexpected")
+            console.active = "game"
+            with self.assertRaisesRegex(ValueError, "Save and exit"):
+                console.device_power("shutdown")
+            run.assert_not_called()
+            console.active = None
+            run.return_value = CompletedProcess([], 0)
+            console.device_power("sleep")
+            self.assertEqual(
+                run.call_args.args[0], ["systemctl", "--no-ask-password", "suspend"]
+            )
+            run.return_value = CompletedProcess([], 1, "", "Access denied")
+            with self.assertRaisesRegex(ValueError, "Access denied"):
+                console.device_power("shutdown")
+
+    def test_desktop_entry_rename_preserves_existing_launcher(self):
+        from devices import migrate_desktop_entry
+
+        with TemporaryDirectory() as root, patch(
+            "pathlib.Path.home", return_value=Path(root)
+        ):
+            base = Path(root)
+            entries = [
+                base / ".local/share/applications/omniplay.desktop",
+                base / ".config/autostart/omniplay.desktop",
+            ]
+            for entry in entries:
+                entry.parent.mkdir(parents=True)
+                entry.write_text(
+                    '[Desktop Entry]\nName=OmniPlay Console\nExec="/home/user/.local/bin/omniplay" --console\nIcon=applications-games\n'
+                )
+            migrate_desktop_entry()
+            for entry in entries:
+                self.assertIn("Name=OMNIS\n", entry.read_text())
+                self.assertIn("Icon=applications-games\n", entry.read_text())
+            self.assertNotIn("--console", entries[0].read_text())
+            self.assertIn("--console", entries[1].read_text())

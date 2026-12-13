@@ -1,8 +1,9 @@
 """One Qt application owns the local renderer and server lifetime."""
 
-import os, sys, threading, signal
-from PyQt6.QtCore import QTimer, QUrl, Qt
-from PyQt6.QtWidgets import QApplication, QMessageBox
+import os, sys, threading, signal, subprocess
+from PyQt6.QtCore import QBuffer, QIODevice, QTimer, QUrl, Qt
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import QApplication, QMessageBox, QStyle
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
@@ -31,18 +32,48 @@ class Window(QWebEngineView):
             super().closeEvent(event)
 
 
+def desktop_icon(app):
+    if "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+        try:
+            theme = (
+                subprocess.check_output(
+                    ["gsettings", "get", "org.gnome.desktop.interface", "icon-theme"],
+                    text=True,
+                    timeout=1,
+                    stderr=subprocess.DEVNULL,
+                )
+                .strip()
+                .strip("'")
+            )
+            if theme:
+                QIcon.setThemeName(theme)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return QIcon.fromTheme(
+        "applications-games",
+        app.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay),
+    )
+
+
 def run(server, console, url, fullscreen):
     if os.getenv("WAYLAND_DISPLAY"):
         # A native Wayland Qt session exposes physical connector names.
         os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
-    app = QApplication(["OmniPlay"])
-    app.setApplicationName("OmniPlay")
+    app = QApplication(["OMNIS"])
+    app.setApplicationName("OMNIS")
+    app.setDesktopFileName("omniplay")
+    icon = desktop_icon(app)
+    app.setWindowIcon(icon)
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if icon.pixmap(64, 64).save(buffer, "PNG"):
+        console.app_icon = bytes(buffer.data())
     view = Window()
     view.console = console
     page = Page(view)
     page.port = server.server_port
     view.setPage(page)
-    view.setWindowTitle("OmniPlay")
+    view.setWindowTitle("OMNIS")
     view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
     view.settings().setAttribute(
         QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False
@@ -136,6 +167,6 @@ def run(server, console, url, fullscreen):
                 check_lock=False,
             )
         except (OSError, ValueError) as error:
-            QMessageBox.critical(None, "OmniPlay uninstall", str(error))
+            QMessageBox.critical(None, "OMNIS uninstall", str(error))
     if console.updates.restart:
         os.execv(sys.executable, [sys.executable, *sys.argv])
