@@ -12,6 +12,8 @@ class Core(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.lib = Library(self.root / "data")
         self.console = Console(self.lib)
+        self.enterContext(patch("downloads.scan", return_value=""))
+        self.enterContext(patch.object(self.console, "ask", return_value="keep"))
         self.rom = self.root / "Game with spaces.gba"
         self.rom.write_bytes(b"placeholder")
 
@@ -50,9 +52,11 @@ class Core(unittest.TestCase):
         states = managed.folder(self.lib.path, game) / "states"
         states.mkdir(parents=True)
         (states / (self.rom.stem + ".state.auto")).write_bytes(b"saved")
-        self.console.store_game(game["id"])
+        self.console.ingest(self.rom, store=game)
         self.assertFalse(self.lib.add(self.rom)[1])
-        self.assertEqual(self.lib.scan(self.root, "auto")["added"], 0)
+        self.assertEqual(
+            self.lib.scan(self.root, "auto", self.console.ingest)["added"], 0
+        )
         self.rom.unlink()
         reopened = Library(self.lib.path).game(game["id"])
         self.assertEqual(Path(reopened["path"]).read_bytes(), b"placeholder")
@@ -63,10 +67,10 @@ class Core(unittest.TestCase):
         game, _ = self.lib.add(self.rom)
         with patch.object(self.lib, "save", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
-                self.console.store_game(game["id"])
+                self.console.ingest(self.rom, store=game)
         self.assertEqual(game["path"], str(self.rom))
         self.assertNotIn("source", game)
-        self.assertFalse(self.console.job)
+        self.assertFalse(self.console.job.get("running"))
         self.assertFalse(list((self.lib.path / "games").rglob("*.gba")))
 
     def test_multipart_stays_linked(self):
@@ -75,7 +79,7 @@ class Core(unittest.TestCase):
         disc.with_suffix(".wbf1").write_bytes(b"second")
         game, _ = self.lib.add(disc)
         with self.assertRaises(ValueError):
-            self.console.store_game(game["id"])
+            self.console.ingest(disc, store=game)
 
     def test_wii_nkit_legacy_title_and_cover(self):
         from downloads import cover_urls
@@ -94,9 +98,9 @@ class Core(unittest.TestCase):
 
     def test_scan(self):
         (self.root / "disc.iso").touch()
-        (self.root / "foo.nds").touch()
+        (self.root / "foo.nds").write_bytes(b"ds")
         (self.root / "unrelated.txt").touch()
-        r = self.lib.scan(self.root, "auto")
+        r = self.lib.scan(self.root, "auto", self.console.ingest)
         self.assertEqual(r["added"], 2)
         self.assertEqual(len(r["ambiguous"]), 1)
 
@@ -105,8 +109,12 @@ class Core(unittest.TestCase):
             cmd, mode = launch_command("mgba", self.rom, {}, {"io.mgba.mGBA"})
         self.assertEqual(mode, "flatpak")
         self.assertEqual(cmd[-1], str(self.rom))
-        self.assertIn(f"--filesystem={self.root}:ro", cmd)
+        self.assertIn(f"--filesystem={self.rom}:ro", cmd)
+        self.assertNotIn(f"--filesystem={self.root}:ro", cmd)
+        self.assertIn("--unshare=network", cmd)
+        self.assertIn("--nofilesystem=host:reset", cmd)
 
+    @unittest.skipUnless(Path("/usr/bin/bwrap").exists(), "needs bubblewrap")
     def test_launch_switch(self):
         p = self.root / "dummy"
         p.write_text("#!/bin/sh\nsleep 30\n")
@@ -125,6 +133,7 @@ class Core(unittest.TestCase):
         self.console.play(b["id"])
         self.assertEqual(self.console.state()["active"], b["id"])
 
+    @unittest.skipUnless(Path("/usr/bin/bwrap").exists(), "needs bubblewrap")
     def test_normal_exit(self):
         p = self.root / "dummy"
         p.write_text("#!/bin/sh\nexit 0\n")
@@ -167,7 +176,12 @@ class Core(unittest.TestCase):
                 )
             self.assertEqual(e.exception.code, 403)
             with req("/api/import", {"path": str(self.rom)}) as r:
-                g = json.load(r)["game"]
+                self.assertEqual(json.load(r)["id"], self.console.job["id"])
+            for _ in range(100):
+                if not self.console.job["running"]:
+                    break
+                time.sleep(0.02)
+            g = self.lib.game(self.console.job["game"])
             with req("/api/favorite", {"id": g["id"]}) as r:
                 self.assertEqual(r.status, 200)
             with req("/api/state") as r:

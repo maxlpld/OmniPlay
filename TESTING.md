@@ -1,3 +1,11 @@
+# Linux 0.8.0
+
+Run `python3 -m unittest discover -s tests` on Linux x86-64 with Python 3.11+, Bubblewrap and libarchive. Check for skipped tests on restricted systems. The safety tests exercise archive traversal, links, additional files, missing signatures, changed originals, tampered copies, decision token reuse, linked tracks and sandbox access. They use temporary fixtures.
+
+Run `python3 tests/browser_smoke.py` and `python3 tests/handheld.py` with Playwright and Chromium. These tests intentionally accept warnings only for generated test files. The browser test checks keeping the original, deleting a ZIP with explicit confirmation, and running the stored copies.
+
+Check the full installer on Ubuntu with current ClamAV signatures. Test a known homebrew game and a single-game archive. Verify that a missing database produces a warning, Escape keeps originals, and no extraction proceeds when Bubblewrap is unavailable. Test Flatpak game access, audio, controllers and GPU support on the target machine.
+
 # Linux 0.7.1
 
 The browser smoke test covers both the default copy and a linked game copied later. It removes the test originals before launch. The unit suite also checks preservation of the session path, failed copy rollback, split WBFS and an existing NKit entry.

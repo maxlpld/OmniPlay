@@ -20,6 +20,233 @@ from ctypes import (
 )
 from pathlib import Path
 from engines import candidates
+import contextlib, struct, tempfile
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def separate_network():
+    # Some nested Linux containers prohibit NETLINK_ROUTE even in a new namespace.
+    return (
+        subprocess.run(
+            [
+                "/usr/bin/bwrap",
+                "--unshare-net",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--",
+                "/usr/bin/true",
+            ],
+            capture_output=True,
+            timeout=5,
+        ).returncode
+        == 0
+    )
+
+
+def syscall_filter(game):
+    """Classic BPF for the Linux x86-64 release. Never accept compat / x32 calls."""
+    if os.uname().machine != "x86_64":
+        raise ValueError("Sandbox requires Linux x86-64.")
+
+    def ins(code, value, yes=0, no=0):
+        return struct.pack("HBBI", code, yes, no, value)
+
+    deny = ins(6, 0x50001)  # SECCOMP_RET_ERRNO | EPERM
+    allow = ins(6, 0x7FFF0000)
+    program = (
+        ins(32, 4)
+        + ins(21, 0xC000003E, 1)
+        + deny
+        + ins(32, 0)
+        + ins(53, 0x40000000, 0, 1)
+        + deny
+    )
+    # ptrace, mount, user namespaces, process_vm, bpf, userfaultfd, io_uring ...
+    for nr in (
+        101,
+        155,
+        165,
+        166,
+        246,
+        248,
+        249,
+        250,
+        272,
+        298,
+        304,
+        308,
+        310,
+        311,
+        321,
+        323,
+        425,
+        426,
+        427,
+        428,
+        429,
+        430,
+        431,
+        432,
+        438,
+        442,
+    ):
+        program += ins(21, nr, 0, 1) + deny
+    # Only local display/audio sockets during play. No sockets at all for parsers.
+    if game:
+        return (
+            program
+            + ins(21, 41, 1)
+            + allow
+            + ins(32, 16)
+            + ins(21, 1, 1)
+            + deny
+            + allow
+        )
+    return program + ins(21, 41, 0, 1) + deny + allow
+
+
+@contextlib.contextmanager
+def sandbox(game=False):
+    if not Path("/usr/bin/bwrap").is_file():
+        raise ValueError("Bubblewrap missing. Run the latest OMNIS installer.")
+    with tempfile.TemporaryFile() as policy:
+        policy.write(syscall_filter(game))
+        policy.seek(0)
+        args = [
+            "/usr/bin/bwrap",
+            "--die-with-parent",
+            "--unshare-user",
+            "--disable-userns",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--cap-drop",
+            "ALL",
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
+            "--setenv",
+            "LANG",
+            "C.UTF-8",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--size",
+            str(512 << 20),
+            "--tmpfs",
+            "/tmp",
+            "--chdir",
+            "/tmp",
+            "--seccomp",
+            str(policy.fileno()),
+        ]
+        if separate_network():
+            args.append("--unshare-net")
+        for folder in ("bin", "sbin", "lib", "lib64"):
+            args.extend(["--symlink", "usr/" + folder, "/" + folder])
+        yield args, policy.fileno()
+
+
+@contextlib.contextmanager
+def confined_player(cmd, env, extra, root, files, session, engine):
+    """Expose one title read-only. Keep desktop secrets and other games out."""
+    env = env or os.environ
+    with sandbox(True) as (args, fd):
+
+        def mount(path, kind="--ro-bind"):
+            path = Path(path)
+            if kind == "--bind" and path.resolve() != path:
+                raise ValueError("Unsafe writable player path.")
+            if path.exists() and not path.is_relative_to("/usr"):
+                args.extend([kind, str(path.resolve()), str(path)])
+
+        def var(key, value):
+            args.extend(["--setenv", key, str(value)])
+
+        for item in (
+            "/etc/ld.so.cache",
+            "/etc/fonts",
+            "/etc/localtime",
+            "/etc/alsa",
+            "/etc/pulse",
+            "/etc/vulkan",
+            "/etc/machine-id",
+            "/etc/passwd",
+        ):
+            mount(item)
+        mount(cmd[0])
+        for f in files:
+            mount(f)
+        profile = root / "engines/profiles" / engine
+        if session:
+            mount(root / "engines/native/usr/share")
+            mount(cmd[-2])
+            if env.get("OMNIS_CORE"):
+                mount(env["OMNIS_CORE"])
+                var("OMNIS_CORE", env["OMNIS_CORE"])
+                var("OMNIS_FRAME", env["OMNIS_FRAME"])
+            mount(
+                Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config"))
+                / "retroarch/system"
+            )
+            mount(profile / "system")
+            mount(session)
+            for sub in ("states", "saves"):
+                mount(session / sub, "--bind")
+            profile = session / "profile"
+        if profile.resolve() != profile:
+            raise ValueError("Unsafe player profile path.")
+        profile.mkdir(parents=True, mode=0o700, exist_ok=True)
+        mount(profile, "--bind")
+        var("HOME", profile)
+        for name in ("config", "data", "cache"):
+            var("XDG_" + name.upper() + "_HOME", profile / name)
+        runtime = Path(env.get("XDG_RUNTIME_DIR", "/run/user/" + str(os.getuid())))
+        var("XDG_RUNTIME_DIR", runtime)
+        args.extend(["--dir", str(runtime)])
+        for name in ("pulse/native", "pipewire-0"):
+            mount(runtime / name)
+        if "OMNIS_FRAME" not in env:
+            for name in (
+                "DISPLAY",
+                "QT_QPA_PLATFORM",
+                "SDL_VIDEODRIVER",
+                "GDK_BACKEND",
+            ):
+                if name in env:
+                    var(name, env[name])
+            display = re.fullmatch(r":(\d+)(?:\.\d+)?", env.get("DISPLAY", ""))
+            if display:
+                mount("/tmp/.X11-unix/X" + display[1])
+                auth = Path(env.get("XAUTHORITY", Path.home() / ".Xauthority"))
+                if auth.is_file():
+                    mount(auth)
+                    var("XAUTHORITY", auth)
+            wl = env.get("WAYLAND_DISPLAY", "wayland-0")
+            if re.fullmatch(r"wayland-[\w-]+", wl):
+                mount(runtime / wl)
+                var("WAYLAND_DISPLAY", wl)
+            mount("/sys")
+            mount("/run/udev/data")
+            mount("/dev/dri", "--dev-bind")
+            for pad in Path("/dev/input").glob("*/*-joystick"):
+                mount(pad.resolve(), "--dev-bind")
+        yield args + ["--", *cmd], dict(
+            extra, pass_fds=(*extra.get("pass_fds", ()), fd)
+        )
 
 
 def browse(d):
@@ -33,7 +260,13 @@ def browse(d):
             if d.get("art"):
                 accepted = f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
             else:
-                accepted = os.access(f, os.X_OK) if d.get("exe") else candidates(f)
+                from downloads import archive
+
+                accepted = (
+                    os.access(f, os.X_OK)
+                    if d.get("exe")
+                    else candidates(f) or archive(f)
+                )
             if folder or (f.is_file() and accepted):
                 entries.append(dict(path=str(f), name=f.name, folder=folder))
         except OSError:

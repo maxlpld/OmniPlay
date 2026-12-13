@@ -20,10 +20,11 @@ with tempfile.TemporaryDirectory() as work:
     assert emulator, "Install RetroArch"
     wrapper = home / "retroarch"
     wrapper.write_text(
-        "#!/bin/sh\nsleep .5\nexec "
+        "#!/bin/sh\nsleep .5\ncat > /tmp/test.cfg <<'END'\n"
+        + cfg.read_text()
+        + "END\nexec "
         + shlex.quote(emulator)
-        + " -c "
-        + shlex.quote(str(cfg))
+        + " -c /tmp/test.cfg"
         + ' --max-frames=120 "$@"\n'
     )
     wrapper.chmod(0o755)
@@ -49,6 +50,10 @@ with tempfile.TemporaryDirectory() as work:
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url)
             page.locator("[data-beacon]").click()
+            button = page.locator("[data-decision=override],dialog [data-play]").first
+            button.wait_for()
+            if button.get_attribute("data-decision") == "override":
+                button.click()
             page.locator("dialog [data-play]").click()
             page.locator("#running").wait_for()
             page.locator("#running").wait_for(state="hidden")

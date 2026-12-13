@@ -22,10 +22,37 @@ ROOT = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text().strip()
 from updates import Updates
 from provision import Provision
-from devices import bluetooth, browse
+from devices import bluetooth, browse, confined_player
 import managed, downloads
 import platforms as play_settings
-from platforms import companions
+from platforms import companions, game_files
+
+
+def identity(p):
+    s = p.lstat()
+    if not p.is_file() or p.resolve() != p:
+        raise ValueError("Select a regular file without symbolic links.")
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(4 << 20):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def sync_folder(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class Skipped(ValueError):
+    pass
 
 
 def can_copy(path):
@@ -58,6 +85,8 @@ def verified_copy(source, destination, job):
             raise ValueError("Check file size and free space in OMNIS storage.")
         expected = hashlib.sha256()
         while chunk := stream.read(4 * 1024**2):
+            if out.tell() + len(chunk) > total:
+                raise ValueError("Source changed during copy.")
             expected.update(chunk)
             out.write(chunk)
             job["message"] = f"Copying game · {out.tell() * 100 // total}%"
@@ -81,7 +110,7 @@ def verified_copy(source, destination, job):
 
 class Library:
     def __init__(self, path):
-        self.path = Path(path)
+        self.path = Path(path).resolve()
         self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.RLock()
         self.file = self.path / "library.json"
@@ -101,7 +130,10 @@ class Library:
 
     def save(self):
         tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.db, indent=2))
+        with tmp.open("w") as file:
+            json.dump(self.db, file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
         tmp.replace(self.file)
 
     def game(self, gid):
@@ -151,7 +183,7 @@ class Library:
             self.save()
         return g, True
 
-    def scan(self, path, system):
+    def scan(self, path, system, ingest):
         p = Path(path).expanduser().resolve()
         if not p.is_dir():
             raise ValueError("Choose an existing folder.")
@@ -165,7 +197,9 @@ class Library:
             dirs[:] = sorted(
                 d
                 for d in dirs
-                if not d.startswith(".") and not (Path(base) / d).is_symlink()
+                if not d.startswith(".")
+                and not (Path(base) / d).is_symlink()
+                and (Path(base) / d) != self.path
             )
             for name in sorted(names):
                 seen += 1
@@ -175,40 +209,52 @@ class Library:
                 if (
                     name.startswith(".")
                     or f.is_symlink()
-                    or not candidates(f)
+                    or not (candidates(f) or downloads.archive(f))
+                    or f.is_relative_to(self.path)
                     or not f.is_file()
                 ):
                     continue
                 try:
                     hidden.update(companions(f))
-                except OSError:
+                except (OSError, ValueError):
                     skipped += 1
                     continue
                 files.append(f)
             if seen > 10000:
                 break
-        review = {r["path"]: r for r in self.db["review"]}
-        known = {path for path, _ in self.index}
+        with self.lock:
+            known = {path for path, _ in self.index}
+        reason = ""
         for f in files:
             if f in hidden or str(f) in known or str(f) in self.db["ignored"]:
                 continue
             try:
                 platform = detect(f) if system == "auto" else system
-                if not platform:
+                if downloads.archive(f):
+                    added += int(ingest(f, system)[1])
+                elif not platform:
                     if f.suffix.lower() == ".md":
                         continue
                     ambiguous.append(str(f))
-                    review[str(f)] = {"path": str(f), "choices": candidates(f)}
+                    with self.lock:
+                        if all(r["path"] != str(f) for r in self.db["review"]):
+                            self.db["review"].append(
+                                {"path": str(f), "choices": candidates(f)}
+                            )
                 elif platform in candidates(f):
-                    _, new = self.add(f, platform, False)
+                    _, new = ingest(f, platform)
                     added += int(new)
-                    review.pop(str(f), None)
-            except (OSError, ValueError):
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                reason = str(exc)
                 skipped += 1
-        self.db["review"] = list(review.values())
-        self.save()
+        with self.lock:
+            self.save()
         return dict(
-            added=added, ambiguous=ambiguous, truncated=seen > 10000, skipped=skipped
+            added=added,
+            ambiguous=ambiguous,
+            truncated=seen > 10000,
+            skipped=skipped,
+            reason=reason,
         )
 
 
@@ -244,20 +290,308 @@ class Console:
         self.inbox = Path.home() / "Games" / "OmniPlay"
         self.inbox.mkdir(parents=True, exist_ok=True)
 
-    def store_game(self, gid):
-        """Publish the new path only after reading back the complete file."""
+    def ask(self, kind, source, message, actions):
+        event = threading.Event()
         with self.lock:
-            game = self.lib.game(gid)
-            if not game:
-                raise ValueError("Game not found.")
-            if game.get("source"):
-                if not Path(game["path"]).is_file():
-                    raise ValueError("Stored game is missing. Keep your original file.")
-                return
+            self.answer = None
+            self.waiter = event
+            self.job["prompt"] = dict(
+                token=secrets.token_urlsafe(24),
+                kind=kind,
+                path=str(source),
+                message=message,
+                actions=actions,
+            )
+        event.wait(1800)
+        with self.lock:
+            self.job.pop("prompt", None)
+            return self.answer or actions[0]
+
+    def decide(self, d):
+        with self.lock:
+            prompt = self.job.get("prompt")
             if (
-                self.active == gid
-                or self.job.get("running")
+                not prompt
+                or prompt["token"] != d["token"]
+                or d["action"] not in prompt["actions"]
+            ):
+                raise ValueError("This question has expired.")
+            self.answer = d["action"]
+            self.job.pop("prompt")
+            self.waiter.set()
+
+    def disposable(self, source):
+        if (
+            source.is_relative_to(self.lib.path)
+            or source.is_relative_to(ROOT)
+            or not can_copy(source)
+            or source.suffix.lower() == ".md"
+            or source.stat().st_nlink != 1
+        ):
+            return False
+        for g in self.lib.db["games"]:
+            p = Path(g["path"])
+            if p == source:
+                return False
+            if p.is_file() and p.suffix.lower() in (".m3u", ".cue", ".gdi"):
+                try:
+                    if source in game_files(p):
+                        return False
+                except (ValueError, OSError):
+                    return False
+        return True
+
+    def erase(self, source, snapshot, game=None, checksum=None):
+        target = Path(game["path"]) if game else None
+        if (
+            self.ask(
+                "erase",
+                source,
+                "Permanently delete this original file? This bypasses Trash and cannot be undone.",
+                ["keep", "erase"],
+            )
+            != "erase"
+        ):
+            return False
+        if target:
+            self.job["message"] = "Verifying the stored game again…"
+            target_snapshot = identity(target)
+            if digest(target) != checksum:
+                raise ValueError("Stored game changed. Original kept.")
+        with self.lock:
+            if (
+                not self.disposable(source)
+                or identity(source) != snapshot
+                or (
+                    game
+                    and (
+                        self.lib.game(game["id"]) is not game
+                        or game["path"] != str(target)
+                        or identity(target) != target_snapshot
+                    )
+                )
+            ):
+                raise ValueError("File or library changed. Nothing deleted.")
+            source.unlink()
+        return True
+
+    def warning(self, source, snapshot, message, *, proceed=True, erase=True):
+        actions = ["skip"]
+        if proceed:
+            actions.append("override")
+        with self.lock:
+            if erase and self.disposable(source):
+                actions.append("delete")
+        answer = self.ask("warning", source, message, actions)
+        if answer == "override" and proceed:
+            return
+        if answer == "delete" and self.erase(source, snapshot):
+            raise Skipped("Original deleted. Game skipped.")
+        raise Skipped("Game skipped. Original kept.")
+
+    def ingest(self, path, system="auto", *, store=None):
+        source = Path(path).expanduser().absolute()
+        snapshot = identity(source)
+        packed = downloads.archive(source)
+        if not packed and not candidates(source):
+            raise ValueError("Choose a supported game or archive.")
+        if source.is_relative_to(self.lib.path):
+            raise ValueError("Choose the original game outside OMNIS storage.")
+        if not snapshot[2] or snapshot[2] > 128 << 30:
+            raise ValueError("Empty file or game larger than 128 GiB.")
+        if store and (store.get("source") or not can_copy(source)):
+            raise ValueError("This game cannot be copied individually.")
+        with self.lock:
+            if not store:
+                for (p, s), g in self.lib.index.items():
+                    if p == str(source) and (system == "auto" or system == s):
+                        return self.lib.add(source, s)
+        self.job["file"] = source.name
+        base = self.lib.path / "games"
+        base.mkdir(mode=0o700, exist_ok=True)
+        if base.resolve() != base:
+            raise ValueError("Unsafe game storage path.")
+        base.chmod(0o700)
+        alerts = []
+
+        def check(file, label, erasable=False):
+            warning = downloads.scan(file, self.job)
+            with file.open("rb") as f:
+                if (
+                    f.read(4).startswith(
+                        (b"MZ", b"\x7fELF", b"#!", b"PK\x03\x04", b"7z\xbc\xaf")
+                    )
+                    and not downloads.archive(file)
+                    and file.suffix.lower() != ".vpk"
+                ):
+                    warning = (
+                        "Unexpected executable, script or archive header. " + warning
+                    )
+            if warning:
+                message = label + " · " + warning
+                self.warning(source, snapshot, message, erase=erasable)
+                alerts.append(message)
+
+        copy = packed or can_copy(source)
+        single = True
+        with tempfile.TemporaryDirectory(dir=base, prefix=".checking-") as work:
+            folder = Path(work) / "title"
+            folder.mkdir(mode=0o700)
+            if packed:
+                container = Path(work) / ("source" + source.suffix)
+                verified_copy(source, container, self.job)
+                check(container, "Archive", True)
+                self.job["message"] = "Inspecting archive…"
+                try:
+                    entry, count = downloads.inspect_archive(container)
+                    if (
+                        not can_copy(folder / entry[1])
+                        or not downloads.valid_name(entry[1])
+                        or entry[1].startswith(".")
+                    ):
+                        raise ValueError("This title requires separate game files.")
+                    if count > 1:
+                        single = False
+                        warning = f"Archive has {count} files. Only {entry[1]} will be extracted. Other files will be ignored. Keep the archive."
+                        self.warning(source, snapshot, warning, erase=False)
+                    self.job["message"] = "Extracting in isolation…"
+                    candidate = downloads.extract(container, entry, folder)
+                except Skipped:
+                    raise
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    self.warning(
+                        source,
+                        snapshot,
+                        "Extraction blocked. " + str(exc),
+                        proceed=False,
+                    )
+                check(candidate, "Extracted game", single)
+            elif copy:
+                candidate = folder / source.name
+                verified_copy(source, candidate, self.job)
+                check(candidate, "Game", True)
+                for ext in (
+                    ".sav",
+                    ".srm",
+                    ".dsv",
+                    ".png",
+                    ".jpg",
+                    ".webp",
+                    ".hero.jpg",
+                    ".hero.png",
+                    ".hero.webp",
+                ):
+                    side = source.with_suffix(ext)
+                    if (
+                        side.is_file()
+                        and not side.is_symlink()
+                        and 0 < side.stat().st_size <= 32 << 20
+                    ):
+                        dest = candidate.with_suffix(ext)
+                        verified_copy(side, dest, self.job)
+                        check(dest, side.name)
+            else:
+                candidate = source
+                parts = game_files(source)
+                marks = [identity(part) for part in parts]
+                for part in parts:
+                    check(part, part.name)
+                if [identity(part) for part in parts] != marks:
+                    raise ValueError("Game files changed during the scan.")
+            if identity(source) != snapshot:
+                raise ValueError("Original changed during import.")
+            if system == "auto":
+                system = detect(candidate) or (detect(source) if not packed else None)
+                if not system:
+                    system = self.ask(
+                        "system",
+                        source,
+                        "Choose the console for " + candidate.name,
+                        ["skip", *candidates(candidate)],
+                    )
+                    if system == "skip":
+                        raise Skipped("Import cancelled.")
+            if system not in candidates(candidate):
+                raise ValueError("Unsupported console for this game.")
+            checksum = None
+            if copy:
+                self.job["message"] = "Verifying game…"
+                checksum = digest(candidate)
+                final = base / ("game-" + uuid.uuid4().hex)
+                sync_folder(folder)
+                folder.rename(final)
+                candidate = final / candidate.name
+            with self.lock:
+                prior_review = self.lib.db["review"][:]
+                prior_ignored = self.lib.db["ignored"][:]
+                previous = dict(store) if store else None
+                game = None
+                new = False
+                try:
+                    if copy:
+                        sync_folder(base)
+                    if identity(source) != snapshot:
+                        raise ValueError("Original changed during import.")
+                    if store:
+                        game = store
+                        game["path"] = str(candidate)
+                    else:
+                        game, new = self.lib.add(candidate, system, False)
+                        if not new:
+                            raise ValueError("Already imported.")
+                    if copy:
+                        game.update(
+                            source=str(source),
+                            source_stat=list(snapshot[2:4]),
+                            sha256=checksum,
+                        )
+                    else:
+                        game["linked_files"] = {
+                            str(p): list(m) for p, m in zip(parts, marks)
+                        }
+                    game["scan_warnings"] = alerts
+                    self.lib.db["review"] = [
+                        r for r in prior_review if r["path"] != str(source)
+                    ]
+                    self.lib.db["ignored"] = [
+                        p for p in prior_ignored if p != str(source)
+                    ]
+                    self.lib.save()
+                except Exception:
+                    if new:
+                        self.lib.db["games"].remove(game)
+                        self.lib.index.pop((str(candidate), system), None)
+                    if store:
+                        store.clear()
+                        store.update(previous)
+                    self.lib.db.update(review=prior_review, ignored=prior_ignored)
+                    if copy:
+                        shutil.rmtree(final, ignore_errors=True)
+                    raise
+                self.lib.index[str(candidate), system] = game
+                self.lib.index[str(source), system] = game
+                ask = copy and single and self.disposable(source)
+            if ask:
+                sync_folder(self.lib.path)
+                self.job["message"] = "Game stored in OMNIS"
+                if (
+                    self.ask(
+                        "stored",
+                        source,
+                        "Copy verified and saved in OMNIS. Keep the original file?",
+                        ["keep", "delete"],
+                    )
+                    == "delete"
+                ):
+                    self.erase(source, snapshot, game, checksum)
+            return game, new
+
+    def start_import(self, kind, data):
+        with self.lock:
+            if (
+                self.job.get("running")
                 or self.uninstall_mode
+                or self.active
                 or (
                     self.updates.asset
                     and self.updates.info["phase"] in ("working", "restart")
@@ -266,54 +600,62 @@ class Console:
                 raise ValueError(
                     "Close the game and let the current task finish first."
                 )
-            source = Path(game["path"])
-            if not can_copy(source) or not source.is_file():
-                raise ValueError(
-                    "Keep the original game and its companion files together."
-                )
-            self.job = {"running": True, "copying": gid, "message": "Preparing copy…"}
-        try:
-            base = self.lib.path / "games" / game["system"]
-            base.mkdir(parents=True, exist_ok=True, mode=0o700)
-            folder = Path(tempfile.mkdtemp(dir=base, prefix="game-"))
+            store = self.lib.game(data["id"]) if kind == "store" else None
+            if kind == "store" and not store:
+                raise ValueError("Game not found.")
+            self.job = dict(
+                id=uuid.uuid4().hex,
+                kind=kind,
+                running=True,
+                message="Checking files…",
+                copying=store["id"] if store else None,
+            )
+            job = self.job
+
+        def run():
             try:
-                target = folder / source.name
-                source_stat = verified_copy(source, target, self.job)
-                for ext in (
-                    ".png",
-                    ".jpg",
-                    ".webp",
-                    ".hero.jpg",
-                    ".hero.png",
-                    ".hero.webp",
-                    ".sav",
-                    ".srm",
-                    ".dsv",
-                ):
-                    side = source.with_suffix(ext)
-                    if (
-                        side.is_file()
-                        and not side.is_symlink()
-                        and side.stat().st_size <= 32 * 1024**2
-                    ):
-                        verified_copy(side, target.with_suffix(ext), self.job)
-                with self.lock:
-                    game.update(
-                        source=str(source), source_stat=source_stat, path=str(target)
+                system = data.get("system", "auto")
+                if kind in ("scan", "inbox", "startup"):
+                    result = self.lib.scan(
+                        data["path"] if kind == "scan" else self.inbox,
+                        system,
+                        self.ingest,
                     )
-                    try:
-                        self.lib.save()
-                    except Exception:
-                        game["path"] = game.pop("source")
-                        game.pop("source_stat")
-                        raise
-                    self.lib.index[str(target), game["system"]] = game
-            except Exception:
-                shutil.rmtree(folder, ignore_errors=True)
-                raise
-        finally:
+                    message = f"{result['added']} added · {result['skipped']} skipped"
+                    if result["ambiguous"]:
+                        message += " · Check the review queue"
+                    if result["truncated"]:
+                        message += " · Stopped at 10,000 files"
+                    if result["reason"]:
+                        message += " · " + result["reason"]
+                else:
+                    if kind == "download":
+                        path = downloads.fetch(
+                            data["url"], self.inbox, data.get("sha", ""), job
+                        )
+                    elif store:
+                        path = store["path"]
+                        system = store["system"]
+                    elif kind == "beacon":
+                        path = ROOT / "extras/Beacon.gba"
+                    else:
+                        path = data["path"]
+                    game, new = self.ingest(path, system, store=store)
+                    job["game"] = game["id"]
+                    message = (
+                        "Stored in OMNIS"
+                        if game.get("source")
+                        else "Linked · keep the original files"
+                    )
+                    if not new and not store:
+                        message = "Already imported · " + message
+            except Exception as exc:
+                message = str(exc) or "Import failed."
             with self.lock:
-                self.job = {}
+                job.update(message=message, running=False, copying=None)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"id": job["id"]}
 
     def cover(self, game):
         custom = self.lib.path / "covers" / (game["id"] + ".custom")
@@ -370,28 +712,6 @@ class Console:
 
             threading.Thread(target=fetch, daemon=True).start()
         return 202, b"", "application/octet-stream"
-
-    def download(self, d):
-        if self.job.get("running"):
-            raise ValueError("A download is already running.")
-        self.job = {"running": True, "message": "Connecting…"}
-
-        def run():
-            try:
-                p = downloads.fetch(d["url"], self.inbox, d.get("sha", ""), self.job)
-                with self.lock:
-                    if detect(p):
-                        self.lib.add(p)
-                        msg = "Imported " + p.name
-                    else:
-                        self.lib.scan(self.inbox, "auto")
-                        msg = "Downloaded. Check review queue."
-            except Exception as exc:
-                msg = "Download failed: " + str(exc)
-            with self.lock:
-                self.job = {"running": False, "message": msg}
-
-        threading.Thread(target=run, daemon=True).start()
 
     def route(self, g, available, ds_standalone=None):
         if g.get("runner"):
@@ -497,7 +817,7 @@ class Console:
             play_hint=self.play_hint,
             install=self.install_state(),
             update=self.updates.info,
-            job=self.job,
+            job=dict(self.job),
             external=external,
             stamp=self.lib.file.stat().st_mtime_ns if self.lib.file.exists() else 0,
         )
@@ -539,7 +859,7 @@ class Console:
             "games": games,
             "review": self.lib.db["review"],
             "inbox": str(self.inbox),
-            "job": self.job,
+            "job": dict(self.job),
             "cores": available,
             "supported": managed.CORES,
             "profile": self.lib.db.get("profile", "sharp"),
@@ -586,8 +906,8 @@ class Console:
 
     def play(self, gid, cold=False):
         self.reap()
-        if self.job.get("copying") == gid:
-            raise ValueError("Wait for the game copy to finish.")
+        if self.job.get("running"):
+            raise ValueError("Wait for the import to finish.")
         if self.active:
             raise ValueError(
                 "A game is already running. Save and exit it before launching another."
@@ -599,9 +919,15 @@ class Console:
         p = Path(g["path"])
         if not p.is_file():
             raise ValueError("Game missing. Reconnect its storage.")
-        for part in companions(p):
-            if not part.is_file():
-                raise ValueError("Missing companion: " + part.name)
+        files = game_files(p)
+        if (
+            g.get("linked_files")
+            and not g.get("source")
+            and g["linked_files"] != {str(f): list(identity(f)) for f in files}
+        ):
+            raise ValueError(
+                "Linked files changed. Remove this entry and import again to check the files."
+            )
         if g["system"] in ("xone", "series", "ps5", "switch2", "vita"):
             raise ValueError("Catalog only. No playback adapter in this version.")
         if p.suffix.lower() == ".pkg":
@@ -683,8 +1009,31 @@ class Console:
                 cmd[cmd.index("Dolphin.Display.Fullscreen=True")] = (
                     "Dolphin.Display.Fullscreen=False"
                 )
-        if mode == "private":
-            env = flatpak_environment(self.lib.path)
+        if mode in ("private", "flatpak"):
+            env = {
+                k: v
+                for k, v in flatpak_environment(
+                    self.lib.path if mode == "private" else None
+                ).items()
+                if k
+                in {
+                    "HOME",
+                    "USER",
+                    "PATH",
+                    "LANG",
+                    "DISPLAY",
+                    "WAYLAND_DISPLAY",
+                    "XAUTHORITY",
+                    "XDG_RUNTIME_DIR",
+                    "XDG_DATA_HOME",
+                    "XDG_DATA_DIRS",
+                    "XDG_CONFIG_HOME",
+                    "XDG_SESSION_TYPE",
+                    "DBUS_SESSION_BUS_ADDRESS",
+                    "FLATPAK_USER_DIR",
+                    "XDG_CURRENT_DESKTOP",
+                }
+            }
         if g["system"] == "wii":
             cmd[-2:-2] = play_settings.wii_options(options)
         if (
@@ -733,15 +1082,30 @@ class Console:
                 print(repr(cmd), file=log, flush=True)
                 if self.play_hint:
                     print(self.play_hint, file=log, flush=True)
-                self.proc = subprocess.Popen(
-                    cmd,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    env=env,
-                    **extra,
-                )
-        except OSError:
+                scope = contextlib.nullcontext((cmd, extra))
+                if mode not in ("private", "flatpak"):
+                    session = managed.folder(self.lib.path, g) if self.managed else None
+                    scope = confined_player(
+                        cmd,
+                        env,
+                        extra,
+                        self.lib.path,
+                        files,
+                        session,
+                        "retroarch" if session else key,
+                    )
+                    env = None
+                with scope as (launch, params):
+                    self.proc = subprocess.Popen(
+                        launch,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                        env=env,
+                        **params,
+                    )
+        except (OSError, ValueError, subprocess.SubprocessError):
             if surface:
                 surface.close()
             if patch:
@@ -969,9 +1333,18 @@ def handler(console, token):
                     return self.reply(200, browse(d))
                 if path == "/api/bluetooth":
                     return self.reply(200, bluetooth(d))
-                if path == "/api/store":
-                    console.store_game(d["id"])
-                    return self.reply(200, {"stored": True})
+                if path == "/api/decision":
+                    console.decide(d)
+                    return self.reply(200, {})
+                if path in (
+                    "/api/store",
+                    "/api/import",
+                    "/api/scan",
+                    "/api/inbox",
+                    "/api/beacon",
+                    "/api/download",
+                ):
+                    return self.reply(200, console.start_import(path[5:], d))
                 with console.lock:
                     lib = console.lib
                     console.reap()
@@ -999,19 +1372,8 @@ def handler(console, token):
                         downloads.save_cover(
                             lib.path / "covers" / (game["id"] + ".custom"), data
                         )
-                    elif path == "/api/import":
-                        g, new = lib.add(d["path"], d.get("system", "auto"))
-                        result = {"game": g, "added": new}
-                    elif path == "/api/scan":
-                        result = lib.scan(d["path"], d.get("system", "auto"))
                     elif path == "/api/play":
                         result = console.play(d["id"], bool(d.get("cold")))
-                    elif path == "/api/beacon":
-                        result = {"game": lib.add(ROOT / "extras" / "Beacon.gba")[0]}
-                    elif path == "/api/inbox":
-                        result = lib.scan(console.inbox, "auto")
-                    elif path == "/api/download":
-                        console.download(d)
                     elif path == "/api/dismiss":
                         lib.db["ignored"].append(d["path"])
                         lib.db["review"] = [
@@ -1146,10 +1508,7 @@ def handler(console, token):
                             g["name"] = name
                             console.cover_jobs.pop(g["id"], None)
                         else:
-                            if (
-                                console.active == g["id"]
-                                or console.job.get("copying") == g["id"]
-                            ):
+                            if console.active == g["id"] or console.job.get("running"):
                                 raise ValueError("Exit the game first.")
                             if g.get("source"):
                                 lib.index.pop((g["source"], g["system"]), None)
@@ -1207,7 +1566,7 @@ def main():
     if a.console or a.desktop:
         c.window_mode = "console" if a.console else "desktop"
     if not lib.db.get("skip_inbox"):
-        lib.scan(c.inbox, "auto")
+        c.start_import("startup", {})
     token = secrets.token_urlsafe(32)
     server = ThreadingHTTPServer(("127.0.0.1", a.port), handler(c, token))
     url = f"http://127.0.0.1:{server.server_port}/#{token}"

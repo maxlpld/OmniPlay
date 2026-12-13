@@ -8,9 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
     rom = path / "Example Game.gba"
-    rom.write_bytes(b"placeholder")
-    second = path / "Second Game.gba"
-    second.write_bytes(b"placeholder")
+    rom.write_bytes(b"MZplaceholder")
+    import zipfile
+
+    second = path / "Second Game.zip"
+    with zipfile.ZipFile(second, "w") as archive:
+        archive.writestr("dir/Second Game.gba", b"placeholder")
     dummy = path / "dummy"
     dummy.write_text("#!/bin/sh\nsleep 30\n")
     dummy.chmod(0o755)
@@ -47,20 +50,32 @@ with tempfile.TemporaryDirectory() as tmp:
             page.locator("nav [data-view=import]").click()
             page.locator("#path").fill(str(rom))
             page.get_by_role("button", name="Import file").click()
+            page.locator("[data-decision=override]").click()
+            page.locator("[data-decision=keep]").click()
             page.locator("[data-game]").wait_for()
             page.locator("[data-game]").first.click()
-            page.get_by_text("Stored in OMNIS", exact=True).wait_for()
+            page.locator("dialog strong", has_text="Stored in OMNIS").wait_for()
             rom.unlink()
             page.locator("#closeModal").click()
             page.locator("nav [data-view=import]").click()
             page.locator("#path").fill(str(second))
-            page.locator("#storeGame").uncheck()
             page.get_by_role("button", name="Import file").click()
+            for _ in range(2):
+                button = page.locator(
+                    "[data-decision=override],[data-decision=delete]"
+                ).first
+                button.wait_for()
+                if button.get_attribute("data-decision") == "override":
+                    button.click()
+                else:
+                    break
+            page.locator("[data-decision=delete]").click()
+            assert second.exists()
+            page.locator("[data-decision=erase]").click()
             page.get_by_role("button", name=re.compile("Second Game")).wait_for()
             page.get_by_role("button", name=re.compile("Second Game")).click()
-            page.locator("[data-store]").click()
-            page.get_by_text("Stored in OMNIS", exact=True).wait_for()
-            second.unlink()
+            page.locator("dialog strong", has_text="Stored in OMNIS").wait_for()
+            assert not second.exists()
             page.locator("#closeModal").click()
             page.locator("header [data-view=settings]").click()
             page.locator("[data-section=engines]").click()

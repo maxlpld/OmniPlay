@@ -38,15 +38,17 @@ class Linux(unittest.TestCase):
     def test_queue(self):
         self.file("README.md")
         self.file("ps1/a.cue", b'FILE "a.bin" BINARY')
-        self.file("ps1/a.bin")
+        self.file("ps1/a.bin", b"data")
         p = self.file("b.chd")
+        c = Console(self.lib)
+        self.enterContext(patch("downloads.scan", return_value=""))
         for _ in range(2):
-            self.lib.scan(self.root, "auto")
+            self.lib.scan(self.root, "auto", c.ingest)
         self.assertEqual(len(self.lib.db["games"]), 1)
         self.assertEqual(len(self.lib.db["review"]), 1)
         self.lib.add(p, "ps2")
         self.assertFalse(self.lib.db["review"])
-        self.assertEqual(self.lib.scan(self.root, "auto")["added"], 0)
+        self.assertEqual(self.lib.scan(self.root, "auto", c.ingest)["added"], 0)
 
     def test_missing_part(self):
         g = self.lib.add(self.file("ps1/t.cue", b'FILE "t.bin" BINARY'))[0]

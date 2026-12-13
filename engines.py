@@ -235,19 +235,38 @@ def launch_command(key, rom, overrides, installed, root=None, private=()):
         raise ValueError(
             "Game file is missing. Import it again from its current location."
         )
+    if mode in ("private", "flatpak"):
+        from platforms import game_files
+
+        flags = [
+            "--nofilesystem=host:reset",
+            "--unshare=network",
+            "--nosocket=session-bus",
+            "--nosocket=system-bus",
+            "--nodevice=all",
+            "--device=dri",
+            "--device=input",
+        ]
+        for item in game_files(p):
+            if ":" in str(item) or ";" in str(item):
+                raise ValueError("Rename this file to remove colons or semicolons.")
+            flags.append(f"--filesystem={item}:ro")
     if mode == "private":
         profile = root / "engines/profiles" / cmd[-1]
+        if profile.resolve() != profile or any(
+            (profile / name).is_symlink() for name in ("config", "data", "cache")
+        ):
+            raise ValueError("Unsafe emulator profile path.")
         for name in ("config", "data", "cache"):
             (profile / name).mkdir(parents=True, exist_ok=True)
-        flags = [f"--filesystem={profile}", f"--filesystem={p.parent}:ro"]
+        flags.append(f"--filesystem={profile}")
         flags += [
             f"--env=XDG_{name.upper()}_HOME={profile / name}"
             for name in ("config", "data", "cache")
         ]
         cmd[-1:-1] = flags
     elif mode == "flatpak":
-        # Forward access to the ROM directory, including cue/bin companions.
-        cmd = ["flatpak", "run", f"--filesystem={p.parent}:ro", cmd[-1]]
+        cmd[-1:-1] = flags
     return cmd + [x.replace("{rom}", str(p)) for x in ENGINES[key][3]], mode
 
 

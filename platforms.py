@@ -110,9 +110,18 @@ def probe(p, choices, systems):
 
 
 def companions(file):
+    if file.suffix.lower() == ".wbfs":
+        return [
+            p
+            for i in range(1, 10)
+            for ext in (f".wbf{i}", f".WBF{i}")
+            if (p := file.with_suffix(ext)).is_file()
+        ]
     if file.suffix.lower() not in (".cue", ".m3u", ".gdi"):
         return []
     with file.open("rb") as f:
+        if os.fstat(f.fileno()).st_size > 131072:
+            raise ValueError("Oversized playlist.")
         lines = f.read(131072).decode("utf-8-sig", "replace").splitlines()
     out = []
     for line in lines:
@@ -127,8 +136,52 @@ def companions(file):
             if not m:
                 continue
             name = m[1] or m[2]
-        out.append(file.parent / name.replace("\\", "/"))
+        relative = Path(name.replace("\\", "/"))
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or ":" in name
+            or any(part.startswith(".") for part in relative.parts)
+            or len(out) >= 128
+            or relative.suffix.lower()
+            not in {
+                ".bin",
+                ".iso",
+                ".img",
+                ".raw",
+                ".wav",
+                ".aif",
+                ".aiff",
+                ".ogg",
+                ".flac",
+                ".mp3",
+                ".ape",
+                ".chd",
+                ".cue",
+                ".gdi",
+                ".pbp",
+                ".cdi",
+                ".mdf",
+                ".rvz",
+                ".wbfs",
+            }
+        ):
+            raise ValueError("Unsafe companion path or unsupported track.")
+        out.append(file.parent / relative)
     return out
+
+
+def game_files(file):
+    files = [file]
+    for path in files:
+        if not path.is_file() or path.resolve() != path:
+            raise ValueError("Missing companion or unsafe link: " + path.name)
+        for part in companions(path):
+            if part not in files:
+                files.append(part)
+                if len(files) > 128:
+                    raise ValueError("Too many companion files.")
+    return files
 
 
 # Launch-time layout preferences.
@@ -280,6 +333,8 @@ def config_path(engine, mode, root=None):
     )
     if mode == "private":
         folder = root / "engines/profiles" / app_id / "config"
+    if mode == "native" and root:
+        folder = root / "engines/profiles" / engine / "config"
     return folder / relative
 
 
@@ -374,6 +429,8 @@ class ConfigPatch:
     existed: bool = False
 
     def write(self, contents):
+        if self.path.parent.resolve() != self.path.parent:
+            raise ValueError("Unsafe layout configuration path")
         if self.path.suffix == ".toml":
             try:
                 import tomllib
@@ -396,7 +453,7 @@ class ConfigPatch:
 
     def apply(self):
         self.existed = self.path.is_file()
-        if self.path.is_symlink():
+        if self.path.resolve() != self.path:
             raise ValueError("External emulator configuration link")
         self.original = self.path.read_text() if self.existed else ""
         self.applied, self.previous = change_sections(self.original, self.values)

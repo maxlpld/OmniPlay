@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from omniplay import Library, Console, ROOT
-from managed import checkpoint, locate
+from managed import checkpoint, locate, plan, folder
 import subprocess
 from unittest.mock import patch
 
@@ -24,18 +24,22 @@ with tempfile.TemporaryDirectory() as work:
     for name in ["One", "Two"]:
         (root / name).mkdir()
         games.append(lib.add(shutil.copy(ROOT / "extras/Beacon.gba", root / name))[0])
-    popen = subprocess.Popen
 
-    def headless(cmd, **kw):
-        return popen([cmd[0], "-c", str(cfg), "--max-frames=120", *cmd[1:]], **kw)
+    def headless(root, g, *args, **kw):
+        cmd = plan(root, g, *args, **kw)
+        config = shutil.copy(cfg, folder(root, g))
+        return [cmd[0], "-c", str(config), "--max-frames=120", *cmd[1:]]
 
-    with patch("omniplay.subprocess.Popen", headless):
+    with patch("managed.plan", headless):
         for i in [0, 1, 0]:
             g = games[i]
             prior = checkpoint(lib.path, g)
             if prior:
                 original = Path(g["path"])
-                c.store_game(g["id"])
+                with patch.object(c, "ask", return_value="keep"), patch(
+                    "downloads.scan", return_value=""
+                ):
+                    c.ingest(original, store=g)
                 original.unlink()
                 assert checkpoint(lib.path, g) == prior
             c.play(g["id"])

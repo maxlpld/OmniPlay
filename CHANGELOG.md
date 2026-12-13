@@ -1,3 +1,12 @@
+## Linux 0.8.0
+
+Run the one-command installer again for Bubblewrap, ClamAV, signature updates and libarchive. This keeps the current library and saves.
+
+- File imports, folder scans, the inbox, downloads and Copy to OMNIS check new games locally. The app warns about detections, missing signatures and incomplete scans. Skipping keeps the original.
+- Import one game directly from ZIP, 7z, RAR or tar. OMNIS checks the archive and extracted game separately. Unsafe paths, links, encryption and expansion limits block extraction.
+- Keep or permanently delete the original after OMNIS stores a verified copy. Deletion requires a second confirmation. Keep linked games and multi-file sets together.
+- Linux playback restricts filesystem and network access. Devices, display servers and writable save data still carry risk. Back up saves. Native standalone games now use private profiles and may need settings or firmware copied over.
+
 ## Linux 0.7.1
 
 - Play compatible standalone games, including Dolphin, in the OMNIS window on X11 and XWayland. Native emulator prompts can still appear separately. Split-screen placement takes priority.

@@ -768,6 +768,13 @@ article > *,
 #review {
   grid-column: 1/-1;
 }
+#modalBody p {
+  overflow-wrap: anywhere;
+}
+#modalBody progress {
+  width: 100%;
+  height: 6px;
+}
 .files button,
 .power-actions button {
   justify-content: flex-start;

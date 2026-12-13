@@ -3,7 +3,286 @@
 import hashlib, http.client, ipaddress, socket, ssl, tempfile, os, shutil, re
 from pathlib import Path
 from urllib.parse import urlsplit, unquote, urljoin
-from engines import candidates
+import json, stat, subprocess, sys
+
+if __name__ != "__main__":
+    from engines import candidates
+    from devices import sandbox
+
+
+def archive(path):
+    return Path(path).suffix.lower() in (
+        ".zip",
+        ".7z",
+        ".rar",
+        ".tar",
+        ".tgz",
+        ".txz",
+    ) or str(path).lower().endswith((".tar.gz", ".tar.xz", ".tar.bz2"))
+
+
+def _unpack(index):
+    """Runs only in the worker. Never use an archive member name as an output path."""
+    import ctypes as c
+
+    lib = c.CDLL("libarchive.so.13")
+    ptr, integer, size, string = c.c_void_p, c.c_int, c.c_longlong, c.c_char_p
+
+    def api(name, result=integer, *args):
+        fn = getattr(lib, "archive_" + name)
+        fn.restype = result
+        fn.argtypes = args or [ptr]
+        return fn
+
+    new = lib.archive_read_new
+    new.restype = ptr
+    handle = new()
+
+    def check(code):
+        if code != 0:
+            raise ValueError("Unreadable, damaged or encrypted archive.")
+
+    for fmt in ("zip", "7zip", "rar", "rar5", "tar"):
+        api("read_support_format_" + fmt)(handle)
+    for filt in ("gzip", "bzip2", "xz"):
+        check(api("read_support_filter_" + filt)(handle))
+    check(
+        api("read_open_filename", integer, ptr, string, c.c_size_t)(
+            handle, b"/input", 65536
+        )
+    )
+    entry = ptr()
+    entries = []
+    seen = set()
+    total = 0
+    ceiling = min(128 << 30, max(64 << 20, os.stat("/input").st_size * 250))
+    while True:
+        status = api("read_next_header", integer, ptr, ptr)(handle, c.byref(entry))
+        if status == 1:
+            break
+        check(status)
+        raw = api("entry_pathname", string)(entry)
+        if not raw or len(raw) > 1024:
+            raise ValueError("Invalid archive filename.")
+        name = raw.decode("utf8").rstrip("/")
+        kind = api("entry_filetype")(entry)
+        length = api("entry_size", size)(entry)
+        if (
+            len(seen) >= 256
+            or name.casefold() in seen
+            or kind not in (stat.S_IFDIR, stat.S_IFREG)
+            or api("entry_hardlink", string)(entry)
+            or api("entry_symlink", string)(entry)
+            or api("entry_is_encrypted")(entry)
+            or not valid_name(name)
+        ):
+            raise ValueError(
+                "Unsafe path, link, encryption, duplicate or too many entries."
+            )
+        seen.add(name.casefold())
+        total += length
+        if length < 0 or total > ceiling:
+            raise ValueError("Archive expansion limit exceeded.")
+        if kind == stat.S_IFREG:
+            if len(entries) == index:
+                buf = c.create_string_buffer(1024**2)
+                read = api("read_data", size, ptr, ptr, c.c_size_t)
+                written = 0
+                while True:
+                    count = read(handle, buf, len(buf))
+                    if not count:
+                        break
+                    if count < 0 or written + count > length:
+                        raise ValueError("Archive integrity check failed.")
+                    sys.stdout.buffer.write(buf.raw[:count])
+                    written += count
+                if written != length:
+                    raise ValueError("Incomplete archive entry.")
+                return
+            entries.append([name, length])
+        check(api("read_data_skip")(handle))
+    if index != -1:
+        raise ValueError("Entry missing.")
+    print(json.dumps(entries))
+
+
+def valid_name(name):
+    return not re.search(r"[\\:\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]", name) and all(
+        part not in ("", ".", "..") and len(part.encode()) <= 255
+        for part in name.split("/")
+    )
+
+
+if __name__ == "__main__":
+    import resource
+
+    def limit(key, amount):
+        resource.setrlimit(key, (amount, amount))
+
+    limit(resource.RLIMIT_FSIZE, int(sys.argv[1]))
+    limit(resource.RLIMIT_AS, 4 << 30)
+    limit(resource.RLIMIT_CPU, 600)
+    limit(resource.RLIMIT_CORE, 0)
+    if sys.argv[2] == "scan":
+        os.execv(
+            "/scanner",
+            [
+                "/scanner",
+                "--database=/db",
+                "--tempdir=/tmp",
+                "--no-summary",
+                "--fail-if-cvd-older-than=7",
+                "--alert-encrypted=yes",
+                "--alert-exceeds-max=yes",
+                "--max-filesize=1900M",
+                "--max-scansize=3800M",
+                "--max-scantime=0",
+                "/input",
+            ],
+        )
+    try:
+        _unpack(int(sys.argv[2]))
+    except (ValueError, OSError) as exc:
+        sys.exit(str(exc))
+    sys.exit(0)
+
+
+SCANNER = Path("/usr/bin/clamscan")
+DATABASE = Path("/var/lib/clamav")
+
+
+def worker(path, action, out, limit):
+    with sandbox() as (args, fd), tempfile.TemporaryFile() as errors:
+        args += [
+            "--ro-bind",
+            str(path),
+            "/input",
+            "--ro-bind",
+            str(Path(__file__).resolve()),
+            "/worker.py",
+        ]
+        if action == "scan":
+            args += [
+                "--ro-bind",
+                str(SCANNER),
+                "/scanner",
+                "--ro-bind",
+                str(DATABASE),
+                "/db",
+            ]
+        result = subprocess.run(
+            args
+            + [
+                "--",
+                "/usr/bin/python3",
+                "-I",
+                "-S",
+                "/worker.py",
+                str(limit),
+                str(action),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=errors,
+            pass_fds=(fd,),
+            timeout=900,
+            start_new_session=True,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        errors.seek(0)
+        return result.returncode, errors.read(512).decode("utf8", "replace").strip()
+
+
+def inspect_archive(path):
+    with tempfile.TemporaryFile() as out:
+        code, error = worker(path, -1, out, 2 << 20)
+        if code:
+            raise ValueError(error or "Archive inspection failed.")
+        out.seek(0)
+        entries = json.load(out)
+    if not isinstance(entries, list) or len(entries) > 256:
+        raise ValueError("Invalid archive index.")
+    games = []
+    for i, (name, length) in enumerate(entries):
+        if not valid_name(name) or not 0 <= length <= 128 << 30:
+            raise ValueError("Invalid archive index.")
+        if candidates(name) and not (
+            Path(name).suffix.lower() == ".md" and len(entries) > 1
+        ):
+            games.append((i, Path(name).name, length))
+    if (
+        len(games) != 1
+        or not games[0][2]
+        or any(re.search(r"\.wbf\d+$", name, re.I) for name, _ in entries)
+    ):
+        raise ValueError("Choose an archive containing one complete game.")
+    return games[0], len(entries)
+
+
+def extract(path, entry, folder):
+    index, name, length = entry
+    if length > shutil.disk_usage(folder).free - (128 << 20):
+        raise ValueError("Insufficient space to extract the game.")
+    target = folder / name
+    with target.open("xb") as out:
+        code, error = worker(path, index, out, length)
+        if code or out.tell() != length or os.fstat(out.fileno()).st_size != length:
+            raise ValueError(error or "Incomplete extraction.")
+        os.fsync(out.fileno())
+    return target
+
+
+def _scan(path):
+    with tempfile.TemporaryFile() as out:
+        code, error = worker(path, "scan", out, 4 << 30)
+        out.seek(0)
+        output = out.read(4096).decode("utf8", "replace").strip()
+    if code == 0 and output == "/input: OK" and not error:
+        return ""
+    if code == 1 and "FOUND" in output:
+        return "ClamAV flagged " + output.removeprefix("/input: ")[:180]
+    return (
+        "Incomplete ClamAV scan. "
+        + (error or output or "Check signature updates.")[:240]
+    )
+
+
+def scan(path, job):
+    """Return a warning on any detection, missing coverage or scanner failure."""
+    job["message"] = "Checking with ClamAV…"
+    if not SCANNER.is_file() or not DATABASE.is_dir():
+        return "ClamAV or its signatures are missing. Run the latest OMNIS installer."
+    try:
+        length = path.stat().st_size
+        if not length:
+            return "Empty file."
+        block = 1800 << 20
+        if length <= block:
+            return _scan(path)
+        # ClamAV cannot inspect the whole container beyond its size limit.
+        with path.open("rb") as src, tempfile.TemporaryDirectory() as work:
+            part = Path(work) / "part"
+            for offset in range(0, length, block):
+                job["message"] = f"ClamAV · checking large file {100*offset//length}%"
+                src.seek(max(0, offset - 65536))
+                with part.open("wb") as out:
+                    while src.tell() < min(length, offset + block):
+                        data = src.read(
+                            min(
+                                4 << 20,
+                                length - src.tell(),
+                                offset + block - src.tell(),
+                            )
+                        )
+                        if not data:
+                            raise ValueError("Truncated input.")
+                        out.write(data)
+                warning = _scan(part)
+                if warning:
+                    return warning
+        return "Limited scan. ClamAV checked overlapping sections but cannot verify the whole container."
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        return "Scan incomplete. " + str(exc)
 
 
 class PublicHTTPS(http.client.HTTPSConnection):
@@ -30,7 +309,7 @@ def fetch(url, root, expected, status):
         raise ValueError("Invalid SHA-256.")
     name = Path(unquote(urlsplit(url).path)).name
     if (
-        not candidates(name)
+        not (candidates(name) or archive(name))
         or name.startswith(".")
         or any(ord(c) < 32 for c in name)
         or Path(name).suffix.lower() in (".cue", ".m3u", ".gdi", ".md")

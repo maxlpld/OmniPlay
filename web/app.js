@@ -808,7 +808,7 @@ function render() {
         "Add games to your library from this device or a direct link.",
       ) +
       '<div class="import-grid">' +
-      `<div class="panel"><h2>Game files</h2><p class="muted">Folder scans link to the original files. Keep those files in place.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><label class="row"><span>Copy single-file games into OMNIS</span><input type="checkbox" id="storeGame" checked></label><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon</button></div><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. No store sign-in or archive extraction.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download to inbox</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div></div>`;
+      `<div class="panel"><h2>Game files</h2><p class="muted">ClamAV checks every import. OMNIS copies single games and unpacks ZIP, 7z, RAR and tar archives in isolation. Keep multi-file games together.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon</button></div><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. Single games and archives are supported.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download and check</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div></div>`;
   } else if (view === "settings") settings();
 }
 function preferenceSelect(id, title, options, current) {
@@ -1116,6 +1116,7 @@ async function refresh(renderPage = false) {
   const prev = state.active,
     old = state.install;
   state = await api("state");
+  importStatus(state.job);
   if (pausedId && !state.active) hidePause();
   if ($("#job")) $("#job").textContent = state.job?.message || "";
   if (
@@ -1184,7 +1185,7 @@ async function poll() {
     info.job?.running !== state.job?.running
   ) {
     await refresh(true);
-  } else if ($("#job")) $("#job").textContent = info.job?.message || "";
+  } else importStatus(info.job);
 }
 function isInside(g) {
   return (
@@ -1196,7 +1197,8 @@ function isInside(g) {
   );
 }
 function storageInfo(g) {
-  const path = `<p class="muted">${esc(g.path)}</p>`;
+  const path = `<p class="muted">${esc(g.path)}</p>` +
+    (g.scan_warnings || []).map(x => `<p>Import warning · ${esc(x)}</p>`).join("");
   if (g.missing_copy) return `<strong>Stored file missing · keep the original</strong>${path}`;
   if (g.source) return `<strong>Stored in OMNIS</strong>${path}`;
   const action = g.copyable
@@ -1204,26 +1206,60 @@ function storageInfo(g) {
     : "<p>Keep this game and its companion files together.</p>";
   return `<strong>Linked · keep the original file</strong>${path}${action}`;
 }
-async function storeGame(id) {
-  openModal('<h2>Copying to OMNIS</h2><p id="copyStatus">Preparing copy…</p>');
-  const timer = setInterval(async () => {
-    try {
-      const {job} = await api("status");
-      if (job?.copying === id && $("#copyStatus"))
-        $("#copyStatus").textContent = job.message;
-    } catch {}
-  }, 600);
-  try {
-    await api("store", {id});
-  } catch (error) {
-    closeModal();
-    throw Error("Keep the original file. " + error.message);
-  } finally {
-    clearInterval(timer);
-  }
+let question = null, lastImport = "", progressJob = "";
+async function beginImport(kind, data = {}) {
+  const { id } = await api(kind, data);
+  progressJob = id;
+  openModal('<div class="eyebrow">Import</div><h2>Checking files</h2><p id="fileName"></p><progress></progress><p id="copyStatus">Preparing…</p>');
+  await refresh();
+}
+async function answerImport(action) {
+  if (!question) return;
+  const token = question.token;
+  question = null;
   closeModal();
-  await refresh(true);
-  toast("Stored in OMNIS · copy verified");
+  await api("decision", {token, action});
+  await refresh();
+}
+modal.addEventListener("close", () => {
+  if (!modal.open && question)
+    answerImport(question.actions[0]).catch(e => toast(e.message));
+});
+function importStatus(job) {
+  if (!job?.id) return;
+  if ($("#job")) $("#job").textContent = job.message;
+  const q = job.prompt;
+  if (question && q?.token !== question.token) {
+    question = null;
+    closeModal();
+  }
+  if (job.running) {
+    if ($("#copyStatus")) {
+      $("#copyStatus").textContent = job.message;
+      $("#fileName").textContent = job.file || "";
+    }
+    if (!q || question || (modal.open && !$("#copyStatus"))) return;
+    question = q;
+    const titles = {warning:"Review this file", stored:"Game saved", erase:"Delete the original?",system:"Choose a console"};
+    const labels = {skip:"Skip import",keep:"Keep original",delete:"Delete original…",erase:"Delete permanently",override:"Import anyway"};
+    openModal(`<div class="eyebrow">Import · OMNIS</div><h2>${titles[q.kind]}</h2>
+      <p><bdi>${esc(q.path)}</bdi></p>
+      <p>${esc(q.message)}</p>
+      ${q.kind==="warning" ? '<p class="muted">If you are unsure, skip this file. Scanning and isolation cannot guarantee safety.</p>' : ""}
+      <div class="actions">${q.actions.map((a,i)=>`<button class="${i===0?"primary":(["delete","erase","override"].includes(a)?"danger":"")}" data-decision="${esc(a)}">${esc(labels[a] || state.systems[a] || a)}</button>`).join("")}</div>`);
+    $("#modalBody button").focus();
+    return;
+  }
+  if (lastImport === job.id) return;
+  lastImport = job.id;
+  if (progressJob === job.id) {
+    progressJob = "";
+    if ($("#copyStatus")) closeModal();
+    if (job.game && job.kind === "import") go("library");
+    if (job.game && ["beacon","store"].includes(job.kind)) details(job.game);
+  }
+  if ($("#importResult")) $("#importResult").textContent = job.message;
+  if (job.kind !== "startup" || job.message !== "0 added · 0 skipped") toast(job.message);
 }
 function details(id) {
   const g = game(id);
@@ -1280,7 +1316,8 @@ document.addEventListener(
     const b = e.target.closest("button");
     if (!b || b.id === "fullscreen" || b.id === "closeModal") return;
     const d = b.dataset;
-    if (d.session) await session(d.session);
+    if (d.decision) await answerImport(d.decision);
+    else if (d.session) await session(d.session);
     else if (d.quick !== undefined) quick(d.quick);
     else if (d.applyLayout !== undefined) {
       const opts = {
@@ -1436,26 +1473,18 @@ document.addEventListener(
       });
       await refresh(true);
       details(d.change);
-    } else if (d.beacon !== undefined) {
-      const r = await api("beacon", {});
-      await refresh(true);
-      details(r.game.id);
-    } else if (d.inbox !== undefined) {
-      const r = await api("inbox", {});
-      await refresh();
-      render();
-      toast(r.added + " added");
-    } else if (d.download !== undefined) {
-      await api("download", {
-        url: $("#url").value.trim(),
-        sha: $("#sha").value.trim(),
-      });
-      await refresh();
+    } else if (d.beacon !== undefined) await beginImport("beacon");
+    else if (d.inbox !== undefined) await beginImport("inbox");
+    else if (d.download !== undefined) {
+      await beginImport("download", {url: $("#url").value.trim(), sha: $("#sha").value.trim()});
     } else if (d.review !== undefined || d.dismiss !== undefined) {
       const path = state.review[d.review ?? d.dismiss].path;
-      await api(d.choice ? "import" : "dismiss", { path, system: d.choice });
-      await refresh();
-      $("#review").innerHTML = review();
+      if (d.choice) await beginImport("import", {path,system:d.choice});
+      else {
+        await api("dismiss", {path});
+        await refresh();
+        $("#review").innerHTML = review();
+      }
     } else if (d.more !== undefined) {
       const i = limit;
       limit += 60;
@@ -1471,30 +1500,14 @@ document.addEventListener(
       artworkId = d.artwork;
       await browse("art");
     } else if (d.store) {
-      await storeGame(d.store);
-      details(d.store);
+      await beginImport("store", {id:d.store});
     } else if (d.play) await play(d.play);
     else if (d.pick) await browse(d.pick);
     else if (d.import) {
       const path = $("#path").value.trim(),
         system = $("#system").value;
       if (!path) throw Error("Choose a game file or folder.");
-      $("#importResult").textContent = "Checking files…";
-      const r = await api(d.import === "file" ? "import" : "scan", {
-        path,
-        system,
-      });
-      await refresh();
-      if (d.import === "file") {
-        const g = game(r.game.id);
-        if ($("#storeGame").checked && g.copyable && !g.source)
-          await storeGame(g.id);
-        else toast(g.source ? "Stored in OMNIS" : "Linked · keep the original file");
-        go("library");
-      } else {
-        $("#importResult").textContent =
-          `${r.added} games imported.${r.truncated ? " Scan stopped at 10,000 files." : ""}${r.ambiguous.length ? " Check the review queue." : ""}`;
-      }
+      await beginImport(d.import === "file" ? "import" : "scan", {path,system});
     } else if (d.refreshEngines !== undefined) await refreshEngines();
     else if (d.install) {
       await api("install", { id: d.install });

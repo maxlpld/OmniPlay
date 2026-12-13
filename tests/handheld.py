@@ -50,12 +50,23 @@ with tempfile.TemporaryDirectory() as tmp:
             tap(1)
             assert not page.locator("dialog").is_visible()
             page.locator("[data-view=import]").click()
-            (path / "disc.iso").touch()
+            (path / "disc.iso").write_bytes(b"disc")
             page.locator("#path").fill(tmp)
             page.locator("[data-import=folder]").click()
             page.locator("[data-choice=ps2]").click()
+            button = page.locator("[data-decision=override],[data-decision=keep]").first
+            button.wait_for()
+            if button.get_attribute("data-decision") == "override":
+                button.click()
+            page.locator("[data-decision=keep]").click()
+            page.locator("[data-game]").first.wait_for()
+            page.locator("[data-view=import]").click()
             page.locator("[data-beacon]").click()
-            page.locator("dialog h2").wait_for()
+            button = page.locator("[data-decision=override],dialog [data-play]").first
+            button.wait_for()
+            if button.get_attribute("data-decision") == "override":
+                button.click()
+            page.locator("dialog [data-play]").wait_for()
             tap(1)
             page.locator("[data-view=home]").click()
             for w, h in [(1280, 720), (1920, 1080), (1280, 800)]:
