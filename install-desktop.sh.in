@@ -28,4 +28,4 @@ install_omniplay() (
     bash "OmniPlay-${version}/setup-linux.sh" --no-launch "$@" </dev/null
 )
 
-install_omniplay "$@" && exec "$HOME/.local/bin/omniplay" --console </dev/null
+install_omniplay "$@" && exec "$HOME/.local/bin/omniplay" </dev/null

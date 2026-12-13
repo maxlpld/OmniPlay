@@ -168,13 +168,32 @@ def candidates(path):
     return [k for k, (_, _, a, b) in SYSTEMS.items() if ext in a + b]
 
 
-def flatpaks():
+def flatpak_environment(root):
+    import os
+
+    env = dict(os.environ)
+    if root:
+        env["FLATPAK_USER_DIR"] = str(root / "engines/flatpak")
+    return env
+
+
+def flatpaks(root=None):
+    if root and not (root / "engines/flatpak").is_dir():
+        return set()
     if not shutil.which("flatpak"):
         return set()
     try:
         return set(
             subprocess.check_output(
-                ["flatpak", "list", "--app", "--columns=application"],
+                [
+                    "flatpak",
+                    "list",
+                    *(["--user"] if root else []),
+                    "--app",
+                    "--columns=application",
+                ],
+                env=flatpak_environment(root),
+                stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=8,
             ).split()
@@ -183,13 +202,15 @@ def flatpaks():
         return set()
 
 
-def resolve(key, overrides, installed):
+def resolve(key, overrides, installed, private=()):
     name, bins, fp, args, mac, note = ENGINES[key]
     if key in overrides:
         p = Path(overrides[key]).expanduser()
         if p.is_file() and __import__("os").access(p, __import__("os").X_OK):
             return [str(p)], "custom"
         return None, "Invalid custom executable"
+    if fp and fp in private:
+        return ["flatpak", "run", "--user", fp], "private"
     for binary in bins:
         found = shutil.which(binary)
         if found:
@@ -205,8 +226,8 @@ def resolve(key, overrides, installed):
     return None, "Not installed"
 
 
-def launch_command(key, rom, overrides, installed):
-    cmd, mode = resolve(key, overrides, installed)
+def launch_command(key, rom, overrides, installed, root=None, private=()):
+    cmd, mode = resolve(key, overrides, installed, private)
     if not cmd:
         raise ValueError(f"{ENGINES[key][0]}: {mode}. Open Engines to set it up.")
     p = Path(rom).resolve()
@@ -214,7 +235,17 @@ def launch_command(key, rom, overrides, installed):
         raise ValueError(
             "Game file is missing. Import it again from its current location."
         )
-    if mode == "flatpak":
+    if mode == "private":
+        profile = root / "engines/profiles" / cmd[-1]
+        for name in ("config", "data", "cache"):
+            (profile / name).mkdir(parents=True, exist_ok=True)
+        flags = [f"--filesystem={profile}", f"--filesystem={p.parent}:ro"]
+        flags += [
+            f"--env=XDG_{name.upper()}_HOME={profile / name}"
+            for name in ("config", "data", "cache")
+        ]
+        cmd[-1:-1] = flags
+    elif mode == "flatpak":
         # Forward access to the ROM directory, including cue/bin companions.
         cmd = ["flatpak", "run", f"--filesystem={p.parent}:ro", cmd[-1]]
     return cmd + [x.replace("{rom}", str(p)) for x in ENGINES[key][3]], mode

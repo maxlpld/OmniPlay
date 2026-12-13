@@ -268,7 +268,7 @@ def x11_rectangles(targets, screens):
     return rectangles if len({r[:2] for r in rectangles}) == len(targets) else []
 
 
-def config_path(engine, mode):
+def config_path(engine, mode, root=None):
     app_id, relative = {
         "melonds": ("net.kuribo64.melonDS", "melonDS/melonDS.toml"),
         "azahar": ("org.azahar_emu.Azahar", "azahar-emu/qt-config.ini"),
@@ -278,6 +278,8 @@ def config_path(engine, mode):
         if mode == "flatpak"
         else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     )
+    if mode == "private":
+        folder = root / "engines/profiles" / app_id / "config"
     return folder / relative
 
 
@@ -411,7 +413,7 @@ class ConfigPatch:
             self.write(change_sections(current, self.previous)[0])
 
 
-def prepare(engine, command, mode, options, screens):
+def prepare(engine, command, mode, options, screens, root=None, fullscreen=True):
     layout, tv, panel = layout_plan(options, screens)
     targets = [s for s in (tv, panel) if s]
     handheld, external = active_outputs(screens)
@@ -436,10 +438,10 @@ def prepare(engine, command, mode, options, screens):
             )
     elif targets:
         status += " · automatic display placement unavailable in this session"
-    path = config_path(engine, mode)
+    path = config_path(engine, mode, root)
     if engine == "melonds" and not path.exists() and path.with_suffix(".ini").exists():
         return command, None, [], "Open melonDS once to migrate its legacy settings."
-    if engine == "melonds" and mode != "flatpak" and not path.exists():
+    if engine == "melonds" and mode == "native" and not path.exists():
         return command, None, [], "Open melonDS 1.x once to create its layout settings."
     values = layout_values(engine, layout, bool(panel and rectangles), options["ratio"])
     if (
@@ -449,19 +451,28 @@ def prepare(engine, command, mode, options, screens):
         and not (panel and rectangles)
     ):
         values["Instance0.Window0"]["ScreenSizing"] = "3"
+    if engine == "melonds":
+        for name in ("Instance0.Window0", "Instance0.Window1"):
+            if name in values:
+                values[name]["ShowOSD"] = "false"
+        if options["device"] == "pc" and options["layout"] == "auto":
+            values = {
+                "Instance0.Window0": {"ShowOSD": "false"},
+                "Instance0.Window1": {"ShowOSD": "false"},
+            }
     patch = ConfigPatch(path, values)
     try:
         patch.apply()
     except (OSError, ValueError) as exc:
         return command, None, [], f"Using emulator layout · {exc}"
-    if rectangles and mode == "flatpak":
+    if rectangles and mode in ("flatpak", "private"):
         command = [
             *command[:2],
             "--socket=x11",
             "--env=QT_QPA_PLATFORM=xcb",
             *command[2:],
         ]
-    if not rectangles:
+    if not rectangles and fullscreen:
         command = [*command[:-1], "-f", command[-1]]
     return command, patch, rectangles, status
 

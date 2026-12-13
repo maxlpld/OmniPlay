@@ -302,3 +302,115 @@ if __name__ == "__main__":
     except (OSError, RuntimeError) as error:
         print("OmniPlay display placement:", error, file=sys.stderr)
         sys.exit(1)
+
+
+def uninstall(app, mode, check_lock=True):
+    """Remove owned installation files. User data goes to the trash."""
+    import fcntl
+    import shutil
+
+    home = Path.home()
+    if app != home / ".local/share/omniplay-app":
+        raise ValueError("Run uninstall from the installed OmniPlay launcher.")
+    data = home / ".local/share/omniplay"
+    lock = None
+    if check_lock and data.is_dir():
+        lock = (data / "instance.lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            raise ValueError(
+                "Quit OmniPlay before uninstalling from the terminal."
+            ) from None
+    try:
+        if mode == "all":
+            for folder in (data, home / "Games/OmniPlay"):
+                if folder.exists() or folder.is_symlink():
+                    result = subprocess.run(
+                        ["gio", "trash", "--", str(folder)],
+                        text=True,
+                        capture_output=True,
+                    )
+                    if result.returncode:
+                        raise ValueError(
+                            result.stderr.strip() or f"Could not trash {folder}"
+                        )
+        else:
+            for folder in (data / "engines/flatpak", data / "engines/native"):
+                if folder.is_dir() and not folder.is_symlink():
+                    shutil.rmtree(folder)
+        if mode == "keep":
+            (data / "setup-v3").unlink(missing_ok=True)
+        restore_emulator_launchers()
+        for path in (
+            home / ".local/bin/omniplay",
+            home / ".local/share/applications/omniplay.desktop",
+            home / ".config/autostart/omniplay.desktop",
+        ):
+            path.unlink(missing_ok=True)
+        for folder in (app, app.with_name("omniplay-app.previous")):
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder)
+        print("OmniPlay uninstalled.")
+    finally:
+        if lock:
+            lock.close()
+
+
+LEGACY_ENTRIES = (
+    "retroarch.desktop",
+    "org.libretro.RetroArch.desktop",
+    "com.libretro.RetroArch.desktop",
+    "dolphin-emu.desktop",
+    "melonDS.desktop",
+    "org.azahar_emu.Azahar.desktop",
+)
+DESKTOP_MASK = "[Desktop Entry]\nType=Application\nName=Emulator\nHidden=true\nX-OmniPlay-Hidden=true\n"
+
+
+def hide_emulator_launchers():
+    from engines import ENGINES
+
+    home = Path.home()
+    target = home / ".local/share/applications"
+    target.mkdir(parents=True, exist_ok=True)
+    roots = [
+        Path("/usr/share/applications"),
+        Path("/var/lib/flatpak/exports/share/applications"),
+        home / ".local/share/flatpak/exports/share/applications",
+    ]
+    names = set(LEGACY_ENTRIES)
+    names.update(entry[2] + ".desktop" for entry in ENGINES.values() if entry[2])
+    hidden = 0
+    for name in sorted(names):
+        if any((folder / name).is_file() for folder in roots):
+            try:
+                with (target / name).open("x") as mask:
+                    mask.write(DESKTOP_MASK)
+                hidden += 1
+            except FileExistsError:
+                continue
+    return hidden
+
+
+def restore_emulator_launchers():
+    for path in (Path.home() / ".local/share/applications").glob("*.desktop"):
+        if not path.is_symlink() and path.stat().st_size == len(DESKTOP_MASK):
+            if path.read_text() == DESKTOP_MASK:
+                path.unlink()
+
+
+def migrate_desktop_entry():
+    entry = Path.home() / ".local/share/applications/omniplay.desktop"
+    if not entry.is_file() or entry.is_symlink():
+        return
+    lines = entry.read_text().splitlines()
+    if "Name=OmniPlay Console" not in lines:
+        return
+    for index, line in enumerate(lines):
+        if line == "Name=OmniPlay Console":
+            lines[index] = "Name=OmniPlay"
+        elif line.startswith("Exec=") and line.endswith('omniplay" --console'):
+            lines[index] = line.removesuffix(" --console")
+    entry.write_text("\n".join(lines) + "\n")

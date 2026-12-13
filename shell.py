@@ -2,7 +2,7 @@
 
 import os, sys, threading, signal
 from PyQt6.QtCore import QTimer, QUrl, Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
@@ -65,6 +65,7 @@ def run(server, console, url, fullscreen):
     view.showFullScreen() if fullscreen else view.show()
     view.load(QUrl(url))
     previously_active = False
+    current_mode = console.window_mode
 
     def update_displays():
         screens = []
@@ -84,10 +85,16 @@ def run(server, console, url, fullscreen):
     update_displays()
 
     def tick():
-        nonlocal previously_active
-        if not thread.is_alive() or console.updates.restart:
+        nonlocal previously_active, current_mode
+        if not thread.is_alive() or console.updates.restart or console.uninstall_mode:
             app.quit()
             return
+        if current_mode != console.window_mode:
+            current_mode = console.window_mode
+            if current_mode == "console":
+                view.showFullScreen()
+            else:
+                view.showNormal()
         update_displays()
         if console.screen:
             screens = app.screens()
@@ -100,7 +107,8 @@ def run(server, console, url, fullscreen):
                 view.showNormal()
                 view.windowHandle().setScreen(target)
                 view.move(target.geometry().topLeft())
-                view.showFullScreen()
+                if current_mode == "console":
+                    view.showFullScreen()
             else:
                 page.runJavaScript("toast('Only one display is active.')")
             console.screen = False
@@ -117,5 +125,17 @@ def run(server, console, url, fullscreen):
     app.exec()
     server.shutdown()
     server.server_close()
+    if console.uninstall_mode:
+        from devices import uninstall
+        from pathlib import Path
+
+        try:
+            uninstall(
+                Path(__file__).resolve().parent,
+                console.uninstall_mode,
+                check_lock=False,
+            )
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(None, "OmniPlay uninstall", str(error))
     if console.updates.restart:
         os.execv(sys.executable, [sys.executable, *sys.argv])

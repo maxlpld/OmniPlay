@@ -2,7 +2,14 @@
 
 import base64, configparser, hashlib, os, shutil, subprocess, threading, urllib.request, tempfile
 from pathlib import Path
-from engines import DEFAULTS, INSTALLABLE, ENGINES, resolve, flatpaks
+from engines import (
+    DEFAULTS,
+    INSTALLABLE,
+    ENGINES,
+    resolve,
+    flatpaks,
+    flatpak_environment,
+)
 
 URL = "https://dl.flathub.org/repo/"
 KEY = "8bdc20abc4e19c0796460beb5bfe0e7aa4138716999e19c6f2dbdd78cc41aeaa"
@@ -18,7 +25,7 @@ def checked_key(content):
     return key
 
 
-def remote(log):
+def remote(log, root=None):
     with urllib.request.urlopen(
         "https://flathub.org/repo/flathub.flatpakrepo", timeout=30
     ) as f:
@@ -36,6 +43,7 @@ def remote(log):
             ],
             log,
             90,
+            root=root,
         )
         run(
             [
@@ -47,10 +55,11 @@ def remote(log):
             ],
             log,
             90,
+            root=root,
         )
 
 
-def run(args, log, timeout=3600):
+def run(args, log, timeout=3600, root=None):
     subprocess.run(
         ["flatpak", "--user", *args],
         check=True,
@@ -58,7 +67,7 @@ def run(args, log, timeout=3600):
         stdin=subprocess.DEVNULL,
         stdout=log,
         stderr=subprocess.STDOUT,
-        env={**os.environ, "LC_ALL": "C"},
+        env={**flatpak_environment(root), "LC_ALL": "C"},
     )
 
 
@@ -82,20 +91,35 @@ class Provision:
         )
         threading.Thread(target=self.worker, args=(key,), daemon=True).start()
 
+    def copy_legacy_profile(self, app):
+        source = Path.home() / ".var/app" / app
+        destination = self.path / "engines/profiles" / app
+        if source.is_dir() and not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+                profile = Path(tmp) / "profile"
+                for name in ("config", "data"):
+                    if (source / name).is_dir():
+                        shutil.copytree(source / name, profile / name, symlinks=True)
+                if profile.is_dir():
+                    profile.rename(destination)
+
     def worker(self, key):
         keys = DEFAULTS if key == "defaults" else (key,)
         failures = []
         try:
             with (self.path / "install.log").open("w", buffering=1) as log:
-                installed = flatpaks()
+                installed = flatpaks(self.path)
                 pending = [
-                    k for k in keys if not resolve(k, self.overrides, installed)[0]
+                    k
+                    for k in keys
+                    if ENGINES[k][2] not in installed and k not in self.overrides
                 ]
                 if pending:
                     if not shutil.which("flatpak"):
                         raise ValueError("Flatpak missing. Run the Linux installer.")
                     self.info["engine"] = "Verifying Flathub"
-                    remote(log)
+                    remote(log, self.path)
                 for n, k in enumerate(pending):
                     name, _, app, *_ = ENGINES[k]
                     self.info.update(
@@ -114,9 +138,11 @@ class Provision:
                                 app + "//stable",
                             ],
                             log,
+                            root=self.path,
                         )
-                        if app not in flatpaks():
+                        if app not in flatpaks(self.path):
                             raise ValueError("Package missing after installation")
+                        self.copy_legacy_profile(app)
                     except Exception as e:
                         failures.append(name)
                         print(name, str(e), file=log)

@@ -93,3 +93,73 @@ def fetch(url, root, expected, status):
         finally:
             conn.close()
     raise ValueError("Too many redirects.")
+
+
+# No ROM content is sent. Cover lookups use the console and filename stem.
+BOXART_SYSTEMS = {
+    "nds": "Nintendo_-_Nintendo_DS",
+    "gba": "Nintendo_-_Game_Boy_Advance",
+    "gb": "Nintendo_-_Game_Boy",
+    "gbc": "Nintendo_-_Game_Boy_Color",
+    "nes": "Nintendo_-_Nintendo_Entertainment_System",
+    "snes": "Nintendo_-_Super_Nintendo_Entertainment_System",
+    "n64": "Nintendo_-_Nintendo_64",
+    "3ds": "Nintendo_-_Nintendo_3DS",
+    "gc": "Nintendo_-_GameCube",
+    "wii": "Nintendo_-_Wii",
+    "ps1": "Sony_-_PlayStation",
+    "psp": "Sony_-_PlayStation_Portable",
+    "genesis": "Sega_-_Mega_Drive_-_Genesis",
+    "dreamcast": "Sega_-_Dreamcast",
+}
+
+
+def cover_names(game):
+    from pathlib import Path
+    import unicodedata, re
+
+    title = unicodedata.normalize("NFKD", Path(game["path"]).stem)
+    title = "".join(c for c in title if not unicodedata.combining(c))
+    title = re.sub(r"[&*/:`<>?\\|]", "_", title).strip()
+    simplified = re.sub(r"\s*\((?:Rev [^)]+|v\d[^)]*)\)$", "", title, flags=re.I)
+    names = [title, simplified]
+    if "(" not in simplified:
+        names.extend(
+            f"{simplified} ({region})" for region in ("USA", "Europe", "Japan")
+        )
+    return list(dict.fromkeys(names))
+
+
+def fetch_cover(game):
+    from urllib.parse import quote
+    from urllib.request import Request, urlopen
+    from urllib.error import HTTPError
+
+    system = BOXART_SYSTEMS.get(game["system"])
+    if not system:
+        return None
+    for name in cover_names(game):
+        filename = quote(name + ".png", safe="")
+        url = f"https://raw.githubusercontent.com/libretro-thumbnails/{system}/master/Named_Boxarts/{filename}"
+        try:
+            with urlopen(
+                Request(url, headers={"User-Agent": "OmniPlay"}), timeout=5
+            ) as response:
+                data = response.read(5 * 1024**2 + 1)
+        except HTTPError as error:
+            if error.code == 404:
+                continue
+            raise
+        if len(data) > 5 * 1024**2 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            continue
+        return data
+    return None
+
+
+def save_cover(destination, data):
+    from tempfile import NamedTemporaryFile
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as file:
+        file.write(data)
+    Path(file.name).replace(destination)

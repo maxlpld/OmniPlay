@@ -25,14 +25,14 @@ class Release(unittest.TestCase):
     def test_default_queue(self):
         installed = set()
 
-        def run(args, *_):
+        def run(args, *_, **kwargs):
             app = args[-1].split("//")[0]
             if app == ENGINES["mupen"][2]:
                 raise ValueError("server offline")
             installed.add(app)
 
         with patch("provision.remote"), patch("provision.run", run), patch(
-            "provision.flatpaks", lambda: installed
+            "provision.flatpaks", lambda *_: installed
         ), patch(
             "shutil.which", lambda x: "/usr/bin/flatpak" if x == "flatpak" else None
         ):

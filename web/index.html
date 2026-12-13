@@ -9,9 +9,7 @@
   </head>
   <body>
     <header>
-      <div class="brand">
-        <span class="mark">◈</span> OmniPlay <small>CONSOLE</small>
-      </div>
+      <div class="brand"><span class="mark">◈</span> OmniPlay</div>
       <nav id="nav">
         <button data-view="home" class="active">Home</button
         ><button data-view="library">Library</button
@@ -22,7 +20,13 @@
       </nav>
       <div class="status">
         <span id="pad">○ Controller</span
-        ><button id="fullscreen" title="Fullscreen">⛶</button>
+        ><button
+          id="fullscreen"
+          title="Switch desktop / console (F11)"
+          aria-label="Switch desktop / console"
+        >
+          ⛶
+        </button>
       </div>
     </header>
     <aside id="tasks" hidden></aside>
@@ -30,9 +34,10 @@
     <main id="main" aria-live="polite"><p>Opening local library…</p></main>
     <footer>
       <div>
-        <b>LB / RB</b> Switch tabs <b>A / Enter</b> Select <b>B / Esc</b> Back
+        <b>Tab / Arrows</b> Navigate <b>Enter</b> Select <b>Esc</b> Back
+        <b>F11</b> Switch window mode
       </div>
-      <div>LOCAL CONSOLE <span id="version">0.3.0</span></div>
+      <div>OmniPlay <span id="version"></span></div>
     </footer>
     <div id="toast" role="status" hidden></div>
     <dialog id="modal">

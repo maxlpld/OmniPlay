@@ -10,7 +10,7 @@ For Ubuntu 26.04 x86-64 with Universe enabled, close the previous app and run th
 curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-desktop.sh | bash
 ```
 
-The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OmniPlay for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OmniPlay later from Applications → OmniPlay Console. Reinstalling keeps your library, games and saves.
+The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OmniPlay for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OmniPlay later from Applications → OmniPlay. Reinstalling keeps your library, games and saves.
 
 ## Wii Remotes
 
@@ -39,11 +39,63 @@ RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. I
 
 Games, BIOS, keys and proprietary firmware are not included. Individual emulator processes own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5, Switch 2 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
 
+## Desktop or console mode
+
+OmniPlay opens as a window on a fresh installation. Use **F11** or **Settings →
+Switch desktop / console** to change modes. Use **Tab**, the arrow keys, **Enter**
+and **Esc** to navigate without a mouse. In managed games, **F1** opens the
+emulator menu and **Esc** exits the game. Settings shows the keyboard bindings,
+including the keys for the DeSmuME stylus. Standalone emulators use their own
+input profiles. Add their keyboard mappings for titles that require motion or
+touch gestures.
+
+When artwork is available, the library looks it up by console and game filename
+in [Libretro's public covers](https://github.com/libretro/libretro-thumbnails).
+It caches the image locally. A PNG, JPG or WebP next to the game with the same
+filename stem takes priority.
+
+## Engine storage
+
+A fresh one-command install keeps the managed RetroArch executable and cores in
+`~/.local/share/omniplay/engines/native`. Flatpak installs started in OmniPlay use
+a private installation at `~/.local/share/omniplay/engines/flatpak` and private
+profiles under `engines/profiles`. Shared Linux libraries and services are
+provided by the distribution. External game files stay in their original folders.
+
+On upgrade, the app hides recognized legacy emulator launchers in the user's
+application menu. Existing system packages remain available for legacy game
+profiles. To move to the private engine setup, rerun the install command for
+RetroArch and choose **Engines → Set up private engines** for standalone engines.
+OmniPlay copies existing Flatpak profiles when it first installs the private
+version. Standalone engines still own their game windows and any required
+firmware, BIOS or first-run setup.
+
+## Uninstall
+
+Exit OmniPlay before using the terminal commands. You can also open **Settings →
+Uninstall OmniPlay**.
+
+- Keep the library, inbox, games and saves.
+
+  ```bash
+  ~/.local/bin/omniplay --uninstall
+  ```
+
+- Remove the app and trash all OmniPlay data, including the inbox and saves.
+
+  ```bash
+  ~/.local/bin/omniplay --uninstall --remove-data
+  ```
+
+Both options remove the app and private engine binaries. Imported games living
+outside OmniPlay, and shared emulator packages installed separately, stay in
+place. Legacy desktop entries hidden by OmniPlay are restored.
+
 ## Updates
 
 The app checks the public GitHub stable channel on startup. **Settings → Check for updates** checks manually. **Update & restart** downloads an available release, verifies the archive against the GitHub asset digest, stages the runtime and restarts the installed launcher. Finish games and installations first. View **Update log** or **Installation log** in the app. Updates replace OmniPlay only. System dependencies and emulator updates remain with APT and Flatpak.
 
-The previous application is retained at ~/.local/share/omniplay-app.previous after an in-app update. If launch fails, close OmniPlay and reinstall a known working release. For removal, run `bash uninstall.sh` from the extracted version. Games, save data, emulator packages and the Flathub remote are retained.
+The previous application is retained at ~/.local/share/omniplay-app.previous after an in-app update. If launch fails, close OmniPlay and reinstall a known working release. See the uninstall commands above for removal.
 
 ## Package selection and trust
 

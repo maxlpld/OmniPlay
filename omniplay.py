@@ -14,6 +14,7 @@ from engines import (
     flatpaks,
     resolve,
     launch_command,
+    flatpak_environment,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -155,6 +156,10 @@ class Console:
         self.provision = Provision(lib.path, lib.db["overrides"])
         self.updates = Updates(lib.path, ROOT, VERSION)
         self.screen = False
+        self.window_mode = lib.db.get("window_mode", "desktop")
+        self.uninstall_mode = None
+        self.cover_in_flight = 0
+        self.cover_jobs = {}
         self.displays = []
         self.layout_patch = None
         self.window_placement = None
@@ -165,6 +170,47 @@ class Console:
         self.before = 0
         self.inbox = Path.home() / "Games" / "OmniPlay"
         self.inbox.mkdir(parents=True, exist_ok=True)
+
+    def cover(self, game):
+        for ext, mime in (
+            (".png", "image/png"),
+            (".jpg", "image/jpeg"),
+            (".webp", "image/webp"),
+        ):
+            cover = Path(game["path"]).with_suffix(ext)
+            if (
+                cover.is_file()
+                and not cover.is_symlink()
+                and cover.stat().st_size <= 5 * 1024**2
+            ):
+                return 200, cover.read_bytes(), mime
+        cache = self.lib.path / "covers" / (game["id"] + ".png")
+        if cache.is_file():
+            return 200, cache.read_bytes(), "image/png"
+        if game["system"] not in downloads.BOXART_SYSTEMS:
+            return 204, b"", "application/octet-stream"
+        gid = game["id"]
+        if self.uninstall_mode or self.cover_jobs.get(gid) == "done":
+            return 204, b"", "application/octet-stream"
+        if gid not in self.cover_jobs and self.cover_in_flight < 3:
+            self.cover_in_flight += 1
+            self.cover_jobs[gid] = "loading"
+
+            def fetch():
+                try:
+                    data = downloads.fetch_cover(game)
+                    with self.lock:
+                        if data and not self.uninstall_mode:
+                            downloads.save_cover(cache, data)
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    with self.lock:
+                        self.cover_in_flight -= 1
+                        self.cover_jobs[gid] = "done"
+
+            threading.Thread(target=fetch, daemon=True).start()
+        return 202, b"", "application/octet-stream"
 
     def download(self, d):
         if self.job.get("running"):
@@ -199,7 +245,12 @@ class Console:
         ):
             if ds_standalone is None:
                 ds_standalone = bool(
-                    resolve("melonds", self.lib.db["overrides"], flatpaks())[0]
+                    resolve(
+                        "melonds",
+                        self.lib.db["overrides"],
+                        flatpaks(),
+                        self.private_apps(),
+                    )[0]
                 )
             if ds_standalone:
                 return "standalone"
@@ -255,6 +306,7 @@ class Console:
         return dict(
             active=self.active,
             displays=self.displays,
+            window_mode=self.window_mode,
             play_hint=self.play_hint,
             install=self.install_state(),
             update=self.updates.info,
@@ -266,14 +318,18 @@ class Console:
     def state(self):
         self.reap()
         available = {
-            s: Path(r[1]).stem for s in managed.CORES if (r := managed.locate(s))
+            s: Path(r[1]).stem
+            for s in managed.CORES
+            if (r := managed.locate(s, self.lib.path))
         }
         games = []
         options = play_settings.settings(self.lib.db.get("play_settings"))
         ds_standalone = False
         if options["device"] != "pc" or options["layout"] != "auto":
             ds_standalone = bool(
-                resolve("melonds", self.lib.db["overrides"], flatpaks())[0]
+                resolve(
+                    "melonds", self.lib.db["overrides"], flatpaks(), self.private_apps()
+                )[0]
             )
         for g in self.lib.db["games"]:
             route = self.route(g, available, ds_standalone)
@@ -306,15 +362,25 @@ class Console:
             "install": self.install_state(),
         }
 
+    def private_apps(self):
+        return (
+            flatpaks(self.lib.path)
+            if (self.lib.path / "engines/flatpak").is_dir()
+            else set()
+        )
+
     def engines(self):
         installed = flatpaks()
+        private = self.private_apps()
         return [
             {
                 "id": k,
                 "name": v[0],
                 "note": v[5],
-                "mode": resolve(k, self.lib.db["overrides"], installed)[1],
-                "ready": bool(resolve(k, self.lib.db["overrides"], installed)[0]),
+                "mode": resolve(k, self.lib.db["overrides"], installed, private)[1],
+                "ready": bool(
+                    resolve(k, self.lib.db["overrides"], installed, private)[0]
+                ),
                 "installable": sys.platform.startswith("linux")
                 and k in INSTALLABLE
                 and bool(shutil.which("flatpak")),
@@ -349,7 +415,10 @@ class Console:
         if g["system"] == "xbox" and p.suffix.lower() == ".xbe":
             raise ValueError("Use an Xbox disc image with xemu.")
         self.managed = (
-            self.route(g, {g["system"]} if managed.locate(g["system"]) else set())
+            self.route(
+                g,
+                {g["system"]} if managed.locate(g["system"], self.lib.path) else set(),
+            )
             == "managed"
         )
         options = play_settings.settings(self.lib.db.get("play_settings"))
@@ -360,25 +429,62 @@ class Console:
                 self.play_hint = "This title uses RetroArch. Choose standalone melonDS for dual-display play."
             self.before = managed.checkpoint(self.lib.path, g)
             cmd = managed.plan(
-                self.lib.path, g, self.lib.db.get("profile", "sharp"), cold
+                self.lib.path,
+                g,
+                self.lib.db.get("profile", "sharp"),
+                cold,
+                fullscreen=self.window_mode == "console",
             )
             mode = "managed"
+            if Path(cmd[0]) == self.lib.path / "engines/native/usr/bin/retroarch":
+                profile = self.lib.path / "engines/profiles/retroarch"
+                env = {
+                    **os.environ,
+                    "XDG_CONFIG_HOME": str(profile / "config"),
+                    "XDG_DATA_HOME": str(profile / "data"),
+                    "XDG_CACHE_HOME": str(profile / "cache"),
+                }
         else:
             if key == "azahar" and p.suffix.lower() == ".3ds":
                 raise ValueError("Use a compatible decrypted CCI with Azahar.")
             cmd, mode = launch_command(
-                key, g["path"], self.lib.db["overrides"], flatpaks()
+                key,
+                g["path"],
+                self.lib.db["overrides"],
+                flatpaks(),
+                self.lib.path,
+                self.private_apps(),
             )
+        if self.window_mode == "desktop":
+            game_args = ENGINES[key][3] if not self.managed else []
+            if game_args and "-f" in game_args:
+                cmd.remove("-f")
+            if "Dolphin.Display.Fullscreen=True" in cmd:
+                cmd[cmd.index("Dolphin.Display.Fullscreen=True")] = (
+                    "Dolphin.Display.Fullscreen=False"
+                )
+        if mode == "private":
+            env = flatpak_environment(self.lib.path)
         if g["system"] == "wii":
             cmd[-2:-2] = play_settings.wii_options(options)
         if (
             not self.managed
             and key in ("melonds", "azahar")
-            and (options["device"] != "pc" or options["layout"] != "auto")
+            and (
+                key == "melonds"
+                or options["device"] != "pc"
+                or options["layout"] != "auto"
+            )
             and mode != "custom"
         ):
             cmd, patch, rectangles, self.play_hint = play_settings.prepare(
-                key, cmd, mode, options, self.displays
+                key,
+                cmd,
+                mode,
+                options,
+                self.displays,
+                self.lib.path,
+                self.window_mode == "console",
             )
             if rectangles and mode == "native":
                 env = {**os.environ, "QT_QPA_PLATFORM": "xcb"}
@@ -510,18 +616,7 @@ def handler(console, token):
                     elif path.startswith("/api/cover/"):
                         g = console.lib.game(path.split("/")[-1])
                         if g:
-                            for ext, mime in [
-                                (".jpg", "image/jpeg"),
-                                (".png", "image/png"),
-                                (".webp", "image/webp"),
-                            ]:
-                                cover = Path(g["path"]).with_suffix(ext)
-                                if (
-                                    cover.is_file()
-                                    and not cover.is_symlink()
-                                    and cover.stat().st_size <= 5 * 1024**2
-                                ):
-                                    return self.reply(200, cover.read_bytes(), mime)
+                            return self.reply(*console.cover(g))
                         return self.reply(204, b"", "application/octet-stream")
                     elif path == "/api/engines":
                         data = console.engines()
@@ -584,6 +679,11 @@ def handler(console, token):
                             r for r in lib.db["review"] if r["path"] != d["path"]
                         ]
                         lib.save()
+                    elif path == "/api/window-mode":
+                        if d.get("mode") not in ("desktop", "console"):
+                            raise ValueError("Choose a window mode.")
+                        console.window_mode = lib.db["window_mode"] = d["mode"]
+                        lib.save()
                     elif path == "/api/play-settings":
                         if console.active:
                             raise ValueError(
@@ -624,6 +724,27 @@ def handler(console, token):
                         lib.save()
                     elif path == "/api/display":
                         console.screen = True
+                    elif path == "/api/emulator-launchers":
+                        from devices import (
+                            hide_emulator_launchers,
+                            restore_emulator_launchers,
+                        )
+
+                        if d.get("hide") is True:
+                            result = {"hidden": hide_emulator_launchers()}
+                        else:
+                            restore_emulator_launchers()
+                    elif path == "/api/uninstall":
+                        if (
+                            console.blocked()
+                            or ROOT != Path.home() / ".local/share/omniplay-app"
+                        ):
+                            raise ValueError(
+                                "Close games and finish background tasks before uninstalling the installed app."
+                            )
+                        if d.get("mode") not in ("keep", "all"):
+                            raise ValueError("Choose what to uninstall.")
+                        console.uninstall_mode = d["mode"]
                     elif path == "/api/update":
                         if console.blocked():
                             raise ValueError("Wait for the current task to finish.")
@@ -690,9 +811,21 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--data", default=str(Path.home() / ".local/share/omniplay"))
     p.add_argument("--no-browser", action="store_true")
-    p.add_argument("--console", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--console", action="store_true")
+    mode.add_argument("--desktop", action="store_true")
+    p.add_argument("--uninstall", action="store_true")
+    p.add_argument("--remove-data", action="store_true")
     p.add_argument("--port", type=int, default=0)
     a = p.parse_args()
+    if a.uninstall:
+        from devices import uninstall
+
+        try:
+            uninstall(ROOT, "all" if a.remove_data else "keep")
+        except (ValueError, OSError) as error:
+            sys.exit(str(error))
+        return
     lib = Library(a.data)
     # One launcher per library prevents concurrent writes and conflicting games.
     import fcntl
@@ -705,7 +838,9 @@ def main():
             "OmniPlay already running for this library. Return to its existing window."
         )
     c = Console(lib)
-    if a.console and not lib.db.get("skip_inbox"):
+    if a.console or a.desktop:
+        c.window_mode = "console" if a.console else "desktop"
+    if not lib.db.get("skip_inbox"):
         lib.scan(c.inbox, "auto")
     token = secrets.token_urlsafe(32)
     server = ThreadingHTTPServer(("127.0.0.1", a.port), handler(c, token))
@@ -713,10 +848,16 @@ def main():
     if not a.no_browser:
         import shell
 
+        if ROOT == Path.home() / ".local/share/omniplay-app":
+            from devices import hide_emulator_launchers, migrate_desktop_entry
+
+            with contextlib.suppress(OSError):
+                hide_emulator_launchers()
+                migrate_desktop_entry()
         if (ROOT / ".provision").exists() and not c.provision.marker.exists():
             c.install("defaults")
         c.updates.begin()
-        return shell.run(server, c, url, a.console)
+        return shell.run(server, c, url, c.window_mode == "console")
     print(f"OmniPlay {VERSION}\nOpen: {url}", flush=True)
 
     def terminate(*_):

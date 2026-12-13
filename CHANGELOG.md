@@ -1,3 +1,11 @@
+## Linux 0.5.0
+
+- Switch between a normal desktop window and fullscreen console mode with F11 or Settings.
+- Keyboard shortcuts and DeSmuME stylus controls work alongside controller mappings. Managed gameplay hides RetroArch notifications, and DS uses direct touch rather than a mouse-tracking crosshair.
+- Look up and cache real box art on library tiles, with local artwork taking priority.
+- Install engines in the OmniPlay data folder and hide legacy desktop entries on upgrade.
+- Uninstall from Settings or the terminal, with a choice to retain games and saves.
+
 ## Linux 0.4.1
 
 - Use software rendering for split melonDS sessions to work around a reported OpenGL startup hang. Restore the user's renderer settings on exit.

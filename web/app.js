@@ -46,6 +46,18 @@ function toast(msg) {
   toastTimer = setTimeout(() => (e.hidden = true), 5500);
 }
 const covers = new Map();
+async function loadCover(id, attempt = 0) {
+  const response = await fetch("/api/cover/" + encodeURIComponent(id), {
+    headers: { "X-Omni-Token": token },
+  });
+  if (response.status === 200)
+    return URL.createObjectURL(await response.blob());
+  if (response.status === 202 && attempt < 16) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return loadCover(id, attempt + 1);
+  }
+  return null;
+}
 const visible = new IntersectionObserver((entries) => {
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting) continue;
@@ -61,20 +73,17 @@ const visible = new IntersectionObserver((entries) => {
     if (!covers.has(id))
       covers.set(
         id,
-        fetch("/api/cover/" + encodeURIComponent(id), {
-          headers: { "X-Omni-Token": token },
-        })
-          .then(async (r) =>
-            r.status === 200 ? URL.createObjectURL(await r.blob()) : null,
-          )
-          .catch(() => null),
+        loadCover(id).catch(() => null),
       );
     covers.get(id).then((src) => {
       if (src && target.isConnected) {
         const img = new Image();
         img.alt = "";
         img.src = src;
-        img.onload = () => target.prepend(img);
+        img.onload = () => {
+          target.prepend(img);
+          target.classList.add("has-cover");
+        };
       }
     });
   }
@@ -129,7 +138,7 @@ const routeLabel = (g) =>
         : "Standalone emulator";
 const landscape = `<svg viewBox="0 0 640 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#343069"/><stop offset=".54" stop-color="#e86a76"/><stop offset="1" stop-color="#ffbf70"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h640v300H0z"/><circle fill="#ffdd9b" cx="414" cy="139" r="80"/><path fill="#ae506f" d="M0 170L145 90l49 26 63-28 77 57 34-7 63 36 83-56 43 16 83-66v232H0"/><path fill="#513061" d="M0 122l137-22 88 34 31-4 86 55 55 6 95-30 48 2 100-53v190H0"/><path fill="#201e43" d="M0 165l184-20 148 76 78-7 118-23 112-38v147H0"/><path fill="#101426" d="M0 229l175-55 102 37 67 34 96 13 96-29 104-31v102H0"/><path fill="#ea927d" d="M397 192h49l-57 8 38 6-43 11 19 5-49 14 52 14-99 50h-77l109-43-32-20 67-17-12-5 41-9-28-5z"/><path fill="#101426" d="M0 248l210-24 98 44-92 32H0M640 178l-102 55-62 7-96 60h260"/>${[525, 545, 553, 575, 602, 620, 633, 236, 255].map((x, i) => `<path fill="#101426" transform="translate(${x} ${x > 500 ? 245 - (x - 500) * 0.39 : 240}) scale(${0.55 + (i % 4) * 0.27})" d="M0 -72l-13 34h6l-12 21h7L-24 0h48L12-17h7L7-38h6Z"/>`).join("")}</svg>`;
 const art = (g) =>
-  `<div data-cover="${esc(g.id)}" class="art" data-family="${family(g.system)}">${landscape}<span class="symbol">${esc(g.system.toUpperCase())}</span><span class="art-title">${esc(g.name)}</span></div>`;
+  `<div data-cover="${esc(g.id)}" class="art" data-family="${family(g.system)}"><span class="symbol">${esc(g.system.toUpperCase())}</span><span class="art-title">${esc(g.name)}</span></div>`;
 const tile = (g) =>
   `<button class="tile" data-game="${g.id}">${art(g)}<div class="title">${g.favorite ? "★ " : ""}${esc(g.name)}</div><div class="sub">${esc(label(g))} · ${g.resume ? "Resume" : catalog(g) ? "Catalog" : "View"}</div></button>`;
 const grid = (gs) =>
@@ -225,12 +234,12 @@ function render() {
         "Engines",
         "Main consoles install automatically. Some games need your BIOS, keys or firmware.",
       ) +
-      `<div class="panel"><div class="actions"><button data-defaults>Set up missing consoles</button><button data-refresh-engines>Refresh</button><button data-log="install">Installation log</button></div><div id="installStatus"></div><div id="engineRows">${engineRows()}</div></div>`;
+      `<div class="panel"><div class="actions"><button data-defaults>Set up private engines</button><button data-refresh-engines>Refresh</button><button data-log="install">Installation log</button></div><div id="installStatus"></div><div id="engineRows">${engineRows()}</div></div>`;
     updateInstall();
   } else if (view === "settings") {
     main.innerHTML =
       head("Settings", "Switch screens, pair controllers and manage updates.") +
-      `<div class="panel" id="updates"></div><div class="panel"><h2>Play space</h2><p id="pads"></p><div class="actions"><button data-panel="bluetooth">Pair controllers</button><button data-wii-settings>Wii Remotes</button><button data-ds-settings>DS &amp; 3DS screens</button><button data-panel="display">Move to next display</button><button data-tv>TV layout · ${tv() ? "On" : "Off"}</button><button data-fullscreen>Toggle fullscreen</button><button data-demo>Play arcade demo</button></div><p class="muted">Press a button on each pad. The first two control the arcade demo. Assign multiplayer ports in each emulator.</p></div><div class="panel"><h2>RetroArch picture</h2><p>Applies at next managed launch. Original aspect ratio and VSync stay enabled.</p><div class="actions">${["sharp", "pixel", "soft"].map((v, i) => `<button data-profile="${v}" class="${state.profile === v ? "primary" : ""}">${["Sharp fit", "Integer scale", "Smooth fit"][i]}</button>`).join("")}</div></div><div class="panel"><h2>Diagnostics</h2><p class="muted">Engine logs, game launch state and version ${esc(state.version)}.</p><div class="actions"><button data-log="game">Last game log</button><button data-log="install">Engine install log</button><button data-quit>Quit OmniPlay</button></div></div>`;
+      `<div class="panel" id="updates"></div><div class="panel"><h2>Play space</h2><p id="pads"></p><div class="actions"><button data-panel="bluetooth">Pair controllers</button><button data-wii-settings>Wii Remotes</button><button data-ds-settings>DS &amp; 3DS screens</button><button data-panel="display">Move to next display</button><button data-tv>TV layout · ${tv() ? "On" : "Off"}</button><button data-fullscreen>Switch desktop / console</button><button data-demo>Play arcade demo</button></div><p class="muted">Press a button on each pad. The first two control the arcade demo. Assign multiplayer ports in each emulator.</p></div><div class="panel"><h2>RetroArch picture</h2><p>Applies at next managed launch. Original aspect ratio and VSync stay enabled.</p><div class="actions">${["sharp", "pixel", "soft"].map((v, i) => `<button data-profile="${v}" class="${state.profile === v ? "primary" : ""}">${["Sharp fit", "Integer scale", "Smooth fit"][i]}</button>`).join("")}</div></div><div class="panel"><h2>Keyboard</h2><p>Tab or arrows move focus. Enter selects, Esc goes back, and F11 switches window mode. In managed games use arrows to move, X/Z for A/B, S/A for X/Y, Q/W for L/R, Enter for Start and Right Shift for Select. F1 opens the game menu. Esc exits. In DeSmuME, I/J/K/L moves the stylus and Space taps.</p></div><div class="panel"><h2>Diagnostics</h2><p class="muted">Engine logs, game launch state and version ${esc(state.version)}.</p><div class="actions"><button data-log="game">Last game log</button><button data-log="install">Engine install log</button><button data-quit>Quit OmniPlay</button><button data-uninstall class="danger">Uninstall OmniPlay…</button></div></div>`;
   }
 }
 function preferenceSelect(id, title, options, current) {
@@ -392,7 +401,7 @@ function engineRows() {
       ? engineCache
           .map(
             (e) =>
-              `<div class="engine-row"><div><h3>${esc(e.name)}</h3><div class="sub">${esc(e.note)} · <span class="${e.ready ? "ready" : "warn"}">${esc(e.mode)}</span></div></div><div class="actions">${e.installable && !e.ready ? `<button class="primary" data-install="${e.id}">Install</button>` : ""}<button data-override="${e.id}">Executable…</button></div></div>`,
+              `<div class="engine-row"><div><h3>${esc(e.name)}</h3><div class="sub">${esc(e.note)} · <span class="${e.ready ? "ready" : "warn"}">${esc(e.mode)}</span></div></div><div class="actions">${e.installable && e.mode !== "private" && e.mode !== "custom" ? `<button class="primary" data-install="${e.id}">${e.ready ? "Install privately" : "Install"}</button>` : ""}<button data-override="${e.id}">Executable…</button></div></div>`,
           )
           .join("")
       : '<p class="muted">Checking available engines…</p>')
@@ -613,9 +622,11 @@ function confirmBox(title, description, button, attr) {
   );
 }
 async function fullscreen() {
-  if (document.fullscreenElement) await document.exitFullscreen();
-  else await document.documentElement.requestFullscreen();
+  const mode = state.window_mode === "console" ? "desktop" : "console";
+  await api("window-mode", { mode });
+  await refresh();
 }
+
 $("#fullscreen").onclick = () => fullscreen().catch((e) => toast(e.message));
 document.addEventListener(
   "click",
@@ -633,7 +644,18 @@ document.addEventListener(
       syncScreen();
     } else if (d.dsSettings !== undefined) dualScreenSettings();
     else if (d.wiiSettings !== undefined) wiiRemoteSettings();
-    else if (d.saveScreens !== undefined || d.saveWii !== undefined) {
+    else if (d.uninstall !== undefined) {
+      openModal(
+        `<h2>Uninstall OmniPlay?</h2><p>Both options remove the app and its private emulator installs. Games imported from other folders and shared system packages stay where they are.</p><div class="actions"><button class="primary" data-confirm-uninstall="keep">Keep games and saves</button><button class="danger" data-uninstall-all>Remove all OmniPlay data…</button></div>`,
+      );
+    } else if (d.uninstallAll !== undefined) {
+      openModal(
+        `<h2>Trash OmniPlay data?</h2><p>This sends the OmniPlay library, saves, emulator profiles and Games/OmniPlay inbox to the trash.</p><button class="danger" data-confirm-uninstall="all">Trash data and uninstall</button>`,
+      );
+    } else if (d.confirmUninstall) {
+      await api("uninstall", { mode: d.confirmUninstall });
+      modal.close();
+    } else if (d.saveScreens !== undefined || d.saveWii !== undefined) {
       const preferences = { ...state.play_settings };
       if (d.saveScreens !== undefined) {
         if (!$("#ds-ratio").reportValidity() || $("#ds-ratio").value === "")
@@ -870,6 +892,11 @@ function back() {
 }
 let keys = new Set();
 document.addEventListener("keydown", (e) => {
+  if (e.key === "F11") {
+    e.preventDefault();
+    if (!e.repeat) fullscreen().catch((error) => toast(error.message));
+    return;
+  }
   keys.add(e.key);
   if (demo) {
     if (e.key === " " && !e.repeat) demo.paused = !demo.paused;
@@ -880,6 +907,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    e.preventDefault();
     back();
     return;
   }
