@@ -1,0 +1,139 @@
+"""Install the curated console set without launching a software center."""
+
+import base64, configparser, hashlib, os, shutil, subprocess, threading, urllib.request, tempfile
+from pathlib import Path
+from engines import DEFAULTS, INSTALLABLE, ENGINES, resolve, flatpaks
+
+URL = "https://dl.flathub.org/repo/"
+KEY = "8bdc20abc4e19c0796460beb5bfe0e7aa4138716999e19c6f2dbdd78cc41aeaa"
+
+
+def checked_key(content):
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read_string(content)
+    repo = cfg["Flatpak Repo"]
+    key = base64.b64decode(repo["GPGKey"], validate=True)
+    if repo["Url"] != URL or hashlib.sha256(key).hexdigest() != KEY:
+        raise ValueError("Flathub signing key or URL changed. Setup stopped.")
+    return key
+
+
+def remote(log):
+    with urllib.request.urlopen(
+        "https://flathub.org/repo/flathub.flatpakrepo", timeout=30
+    ) as f:
+        key = checked_key(f.read(65536).decode())
+    with tempfile.NamedTemporaryFile() as tmp:
+        tmp.write(key)
+        tmp.flush()
+        run(
+            [
+                "remote-add",
+                "--if-not-exists",
+                "--gpg-import=" + tmp.name,
+                "omniplay-flathub",
+                URL,
+            ],
+            log,
+            90,
+        )
+        run(
+            [
+                "remote-modify",
+                "--gpg-verify",
+                "--url=" + URL,
+                "--gpg-import=" + tmp.name,
+                "omniplay-flathub",
+            ],
+            log,
+            90,
+        )
+
+
+def run(args, log, timeout=3600):
+    subprocess.run(
+        ["flatpak", "--user", *args],
+        check=True,
+        timeout=timeout,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+
+
+class Provision:
+    def __init__(self, path, overrides):
+        self.path = path
+        self.overrides = overrides
+        self.info = None
+        self.marker = path / "setup-v3"
+
+    def busy(self):
+        return bool(self.info and self.info["running"])
+
+    def start(self, key):
+        if self.busy():
+            raise ValueError("Setup is already running.")
+        if key != "defaults" and key not in INSTALLABLE:
+            raise ValueError("No approved package for this engine.")
+        self.info = dict(
+            running=True, engine="Checking consoles", percent=0, code=None, failed=[]
+        )
+        threading.Thread(target=self.worker, args=(key,), daemon=True).start()
+
+    def worker(self, key):
+        keys = DEFAULTS if key == "defaults" else (key,)
+        failures = []
+        try:
+            with (self.path / "install.log").open("w", buffering=1) as log:
+                installed = flatpaks()
+                pending = [
+                    k for k in keys if not resolve(k, self.overrides, installed)[0]
+                ]
+                if pending:
+                    if not shutil.which("flatpak"):
+                        raise ValueError("Flatpak missing. Run the Linux installer.")
+                    self.info["engine"] = "Verifying Flathub"
+                    remote(log)
+                for n, k in enumerate(pending):
+                    name, _, app, *_ = ENGINES[k]
+                    self.info.update(
+                        engine=f"{name} · {n+1} of {len(pending)}",
+                        percent=int(100 * n / len(pending)),
+                    )
+                    print("Installing", app, file=log)
+                    try:
+                        run(
+                            [
+                                "install",
+                                "--noninteractive",
+                                "-y",
+                                "--app",
+                                "omniplay-flathub",
+                                app + "//stable",
+                            ],
+                            log,
+                        )
+                        if app not in flatpaks():
+                            raise ValueError("Package missing after installation")
+                    except Exception as e:
+                        failures.append(name)
+                        print(name, str(e), file=log)
+                if key == "defaults" and not failures:
+                    self.marker.touch()
+        except Exception as e:
+            failures.append("Setup")
+            with (self.path / "install.log").open("a") as log:
+                print(str(e), file=log)
+        self.info.update(
+            engine=(
+                "Needs attention · " + ", ".join(failures)
+                if failures
+                else "Setup complete"
+            ),
+            percent=100,
+            code=int(bool(failures)),
+            failed=failures,
+            running=False,
+        )

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OmniPlay</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark">◈</span> OmniPlay <small>CONSOLE</small>
+      </div>
+      <nav id="nav">
+        <button data-view="home" class="active">Home</button
+        ><button data-view="library">Library</button
+        ><button data-view="systems">Consoles</button
+        ><button data-view="import">Import</button
+        ><button data-view="engines">Engines</button
+        ><button data-view="settings">Settings</button>
+      </nav>
+      <div class="status">
+        <span id="pad">○ Controller</span
+        ><button id="fullscreen" title="Fullscreen">⛶</button>
+      </div>
+    </header>
+    <aside id="tasks" hidden></aside>
+    <div id="running" hidden></div>
+    <main id="main" aria-live="polite"><p>Opening local library…</p></main>
+    <footer>
+      <div>
+        <b>LB / RB</b> Switch tabs <b>A / Enter</b> Select <b>B / Esc</b> Back
+      </div>
+      <div>LOCAL CONSOLE <span id="version">0.3.0</span></div>
+    </footer>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="modal">
+      <div id="modalBody"></div>
+      <button id="closeModal">Close</button>
+    </dialog>
+  </body>
+</html>

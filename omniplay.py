@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""OmniPlay local console. Qt application. No network listener beyond loopback."""
+
+import argparse, contextlib, json, os, secrets, shutil, signal, subprocess, sys, threading, time, uuid
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+from engines import (
+    SYSTEMS,
+    ENGINES,
+    INSTALLABLE,
+    detect,
+    candidates,
+    flatpaks,
+    resolve,
+    launch_command,
+)
+
+ROOT = Path(__file__).resolve().parent
+VERSION = (ROOT / "VERSION").read_text().strip()
+from updates import Updates
+from provision import Provision
+from devices import bluetooth, browse
+import managed, downloads
+from platforms import companions
+
+
+class Library:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.lock = threading.RLock()
+        self.file = self.path / "library.json"
+        self.db = (
+            json.loads(self.file.read_text())
+            if self.file.exists()
+            else {"games": [], "overrides": {}}
+        )
+        self.index = {(g["path"], g["system"]): g for g in self.db["games"]}
+        self.db.setdefault("review", [])
+        self.db.setdefault("ignored", [])
+
+    def save(self):
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.db, indent=2))
+        tmp.replace(self.file)
+
+    def game(self, gid):
+        return next((g for g in self.db["games"] if g["id"] == gid), None)
+
+    def add(self, path, system="auto", commit=True):
+        p = Path(path).expanduser().resolve()
+        if not p.is_file():
+            raise ValueError("Choose an existing game file.")
+        s = detect(p) if system == "auto" else system
+        if s not in SYSTEMS:
+            raise ValueError("Select the console manually for this file type.")
+        if p.suffix.lower() not in SYSTEMS[s][2] + SYSTEMS[s][3]:
+            raise ValueError("File extension not supported by this console adapter.")
+        existing = self.index.get((str(p), s))
+        if existing:
+            return existing, False
+        g = {
+            "id": uuid.uuid4().hex,
+            "name": p.stem.replace("_", " "),
+            "path": str(p),
+            "system": s,
+            "favorite": False,
+            "last_played": 0,
+            "seconds": 0,
+        }
+        if p.name.lower() == "eboot.bin":
+            g["name"] = (
+                p.parents[2] if s == "ps3" and len(p.parents) > 2 else p.parent
+            ).name
+        self.db["games"].append(g)
+        self.index[str(p), s] = g
+        if str(p) in self.db["ignored"]:
+            self.db["ignored"].remove(str(p))
+        if commit:
+            self.db["review"] = [r for r in self.db["review"] if r["path"] != str(p)]
+            self.save()
+        return g, True
+
+    def scan(self, path, system):
+        p = Path(path).expanduser().resolve()
+        if not p.is_dir():
+            raise ValueError("Choose an existing folder.")
+        files = []
+        seen = 0
+        added = 0
+        ambiguous = []
+        skipped = 0
+        hidden = set()
+        for base, dirs, names in os.walk(p, followlinks=False):
+            dirs[:] = sorted(
+                d
+                for d in dirs
+                if not d.startswith(".") and not (Path(base) / d).is_symlink()
+            )
+            for name in sorted(names):
+                seen += 1
+                if seen > 10000:
+                    break
+                f = Path(base) / name
+                if (
+                    name.startswith(".")
+                    or f.is_symlink()
+                    or not candidates(f)
+                    or not f.is_file()
+                ):
+                    continue
+                try:
+                    hidden.update(companions(f))
+                except OSError:
+                    skipped += 1
+                    continue
+                files.append(f)
+            if seen > 10000:
+                break
+        review = {r["path"]: r for r in self.db["review"]}
+        known = {g["path"] for g in self.db["games"]}
+        for f in files:
+            if f in hidden or str(f) in known or str(f) in self.db["ignored"]:
+                continue
+            try:
+                platform = detect(f) if system == "auto" else system
+                if not platform:
+                    if f.suffix.lower() == ".md":
+                        continue
+                    ambiguous.append(str(f))
+                    review[str(f)] = {"path": str(f), "choices": candidates(f)}
+                elif platform in candidates(f):
+                    _, new = self.add(f, platform, False)
+                    added += int(new)
+                    review.pop(str(f), None)
+            except (OSError, ValueError):
+                skipped += 1
+        self.db["review"] = list(review.values())
+        self.save()
+        return dict(
+            added=added, ambiguous=ambiguous, truncated=seen > 10000, skipped=skipped
+        )
+
+
+class Console:
+    def __init__(self, lib):
+        self.lib = lib
+        self.lock = lib.lock
+        self.proc = None
+        self.active = None
+        self.started = 0
+        self.last_exit = None
+        self.provision = Provision(lib.path, lib.db["overrides"])
+        self.updates = Updates(lib.path, ROOT, VERSION)
+        self.screen = False
+        self.install_key = None
+        self.job = {}
+        self.managed = False
+        self.before = 0
+        self.inbox = Path.home() / "Games" / "OmniPlay"
+        self.inbox.mkdir(parents=True, exist_ok=True)
+
+    def download(self, d):
+        if self.job.get("running"):
+            raise ValueError("A download is already running.")
+        self.job = {"running": True, "message": "Connecting…"}
+
+        def run():
+            try:
+                p = downloads.fetch(d["url"], self.inbox, d.get("sha", ""), self.job)
+                with self.lock:
+                    if detect(p):
+                        self.lib.add(p)
+                        msg = "Imported " + p.name
+                    else:
+                        self.lib.scan(self.inbox, "auto")
+                        msg = "Downloaded. Check review queue."
+            except Exception as exc:
+                msg = "Download failed: " + str(exc)
+            with self.lock:
+                self.job = {"running": False, "message": msg}
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def route(self, g, available):
+        if g.get("runner"):
+            return g["runner"]
+        if g.get("last_played") or SYSTEMS[g["system"]][1] in self.lib.db["overrides"]:
+            return "standalone"
+        return "managed" if g["system"] in available else "standalone"
+
+    def reap(self):
+        if self.proc and self.proc.poll() is not None:
+            g = self.lib.game(self.active)
+            if g:
+                g["seconds"] += max(0, int(time.time() - self.started))
+                self.lib.save()
+            self.last_exit = {
+                "id": self.active,
+                "code": self.proc.returncode,
+                "saved": (
+                    managed.checkpoint(self.lib.path, g) > self.before
+                    if self.managed and g
+                    else None
+                ),
+            }
+            self.proc = None
+            self.active = None
+
+    def status(self):
+        self.reap()
+        external = False
+        for path in Path("/sys/class/drm").glob("card*-*/status"):
+            if any(x in path.parent.name for x in ("-HDMI-", "-DP-", "-DVI-", "-VGA-")):
+                with contextlib.suppress(OSError):
+                    if path.read_text().strip() == "connected":
+                        external = True
+                        break
+        return dict(
+            active=self.active,
+            install=self.install_state(),
+            update=self.updates.info,
+            job=self.job,
+            external=external,
+            stamp=self.lib.file.stat().st_mtime_ns if self.lib.file.exists() else 0,
+        )
+
+    def state(self):
+        self.reap()
+        available = {
+            s: Path(r[1]).stem for s in managed.CORES if (r := managed.locate(s))
+        }
+        games = []
+        for g in self.lib.db["games"]:
+            route = self.route(g, available)
+            games.append(
+                dict(
+                    g,
+                    route=route,
+                    backup=route == "managed"
+                    and (managed.folder(self.lib.path, g) / "previous.auto").is_file(),
+                    resume=route == "managed"
+                    and bool(managed.checkpoint(self.lib.path, g)),
+                )
+            )
+        return {
+            **self.status(),
+            "games": games,
+            "review": self.lib.db["review"],
+            "inbox": str(self.inbox),
+            "job": self.job,
+            "cores": available,
+            "supported": managed.CORES,
+            "profile": self.lib.db.get("profile", "sharp"),
+            "adapters": {k: v[1] for k, v in SYSTEMS.items()},
+            "managed": self.managed,
+            "active": self.active,
+            "last_exit": self.last_exit,
+            "version": VERSION,
+            "systems": {k: v[0] for k, v in SYSTEMS.items()},
+            "install": self.install_state(),
+        }
+
+    def engines(self):
+        installed = flatpaks()
+        return [
+            {
+                "id": k,
+                "name": v[0],
+                "note": v[5],
+                "mode": resolve(k, self.lib.db["overrides"], installed)[1],
+                "ready": bool(resolve(k, self.lib.db["overrides"], installed)[0]),
+                "installable": sys.platform.startswith("linux")
+                and k in INSTALLABLE
+                and bool(shutil.which("flatpak")),
+                "custom": self.lib.db["overrides"].get(k, ""),
+            }
+            for k, v in ENGINES.items()
+            if k not in ("xone", "series", "ps5", "switch2", "vita")
+        ]
+
+    def play(self, gid, cold=False):
+        self.reap()
+        if self.active:
+            raise ValueError(
+                "A game is already running. Save and exit it before launching another."
+            )
+        g = self.lib.game(gid)
+        if not g:
+            raise ValueError("Game not found.")
+        key = SYSTEMS[g["system"]][1]
+        p = Path(g["path"])
+        if not p.is_file():
+            raise ValueError("Game missing. Reconnect its storage.")
+        for part in companions(p):
+            if not part.is_file():
+                raise ValueError("Missing companion: " + part.name)
+        if g["system"] in ("xone", "series", "ps5", "switch2", "vita"):
+            raise ValueError("Catalog only. No playback adapter in this version.")
+        if p.suffix.lower() == ".pkg":
+            raise ValueError(
+                "Package only. Install in your emulator first, then import the game entry point."
+            )
+        if g["system"] == "xbox" and p.suffix.lower() == ".xbe":
+            raise ValueError("Use an Xbox disc image with xemu.")
+        self.managed = (
+            self.route(g, {g["system"]} if managed.locate(g["system"]) else set())
+            == "managed"
+        )
+        if self.managed:
+            self.before = managed.checkpoint(self.lib.path, g)
+            cmd = managed.plan(
+                self.lib.path, g, self.lib.db.get("profile", "sharp"), cold
+            )
+            mode = "managed"
+        else:
+            if key == "azahar" and p.suffix.lower() == ".3ds":
+                raise ValueError("Use a compatible decrypted CCI with Azahar.")
+            cmd, mode = launch_command(
+                key, g["path"], self.lib.db["overrides"], flatpaks()
+            )
+        with (self.lib.path / "game.log").open("w") as log:
+            log.write(repr(cmd) + "\n")
+            log.flush()
+            self.proc = subprocess.Popen(
+                cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+            )
+        g["runner"] = "managed" if self.managed else "standalone"
+        if self.managed:
+            g["core"] = Path(cmd[-2]).name
+        self.active = gid
+        self.started = time.time()
+        self.last_exit = None
+        g["last_played"] = self.started
+        self.lib.save()
+        return {"active": gid, "mode": mode}
+
+    def stop(self):
+        self.reap()
+        if not self.proc:
+            return
+        # Never kill an emulator by name: only the process group we launched.
+        proc = self.proc
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=4)
+        self.reap()
+
+    def install_state(self):
+        return self.provision.info
+
+    def blocked(self):
+        return (
+            self.active
+            or self.job.get("running")
+            or self.provision.busy()
+            or self.updates.info["phase"] in ("working", "restart")
+        )
+
+    def install(self, key):
+        if self.blocked():
+            raise ValueError("A task is already running.")
+        self.provision.start(key)
+
+    def log(self, name):
+        p = self.lib.path / (name + ".log")
+        if not p.exists():
+            return "No log yet."
+        with p.open("rb") as f:
+            f.seek(max(0, p.stat().st_size - 16000))
+            return f.read().decode(errors="replace")
+
+
+def handler(console, token):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, status, data, mime="application/json"):
+            if mime == "application/json":
+                data = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(data)
+
+        def valid_host(self):
+            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+
+        def auth(self):
+            return secrets.compare_digest(self.headers.get("X-Omni-Token", ""), token)
+
+        def do_GET(self):
+            if not self.valid_host():
+                return self.reply(403, {"error": "Invalid host"})
+            path = urlsplit(self.path).path
+            static = {
+                "/": ("index.html", "text/html; charset=utf-8"),
+                "/app.js": ("app.js", "application/javascript"),
+                "/style.css": ("style.css", "text/css"),
+            }
+            if path in static:
+                f, m = static[path]
+                return self.reply(200, (ROOT / "web" / f).read_bytes(), m)
+            if not self.auth():
+                return self.reply(
+                    403, {"error": "Open the original OmniPlay launcher URL."}
+                )
+            try:
+                with console.lock:
+                    if path == "/api/state":
+                        data = console.state()
+                    elif path == "/api/status":
+                        data = console.status()
+                    elif path.startswith("/api/cover/"):
+                        g = console.lib.game(path.split("/")[-1])
+                        if g:
+                            for ext, mime in [
+                                (".jpg", "image/jpeg"),
+                                (".png", "image/png"),
+                                (".webp", "image/webp"),
+                            ]:
+                                cover = Path(g["path"]).with_suffix(ext)
+                                if (
+                                    cover.is_file()
+                                    and not cover.is_symlink()
+                                    and cover.stat().st_size <= 5 * 1024**2
+                                ):
+                                    return self.reply(200, cover.read_bytes(), mime)
+                        return self.reply(204, b"", "application/octet-stream")
+                    elif path == "/api/engines":
+                        data = console.engines()
+                    elif path in (
+                        "/api/log/game",
+                        "/api/log/install",
+                        "/api/log/update",
+                    ):
+                        data = {"log": console.log(path.split("/")[-1])}
+                    else:
+                        return self.reply(404, {"error": "Not found"})
+                    self.reply(200, data)
+            except Exception as e:
+                self.reply(500, {"error": str(e)})
+
+        def do_POST(self):
+            if (
+                not self.valid_host()
+                or not self.auth()
+                or self.headers.get("Origin")
+                not in (None, f"http://127.0.0.1:{self.server.server_port}")
+            ):
+                return self.reply(403, {"error": "Unauthorized"})
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if n < 0 or n > 65536:
+                    return self.reply(413, {"error": "Request too large"})
+                d = json.loads(self.rfile.read(n))
+                path = urlsplit(self.path).path
+                if path == "/api/browse":
+                    return self.reply(200, browse(d))
+                if path == "/api/bluetooth":
+                    return self.reply(200, bluetooth(d))
+                with console.lock:
+                    lib = console.lib
+                    console.reap()
+                    result = {}
+                    if (
+                        path in ("/api/play", "/api/download")
+                        and console.updates.info["phase"] in ("working", "restart")
+                        and console.updates.asset
+                    ):
+                        raise ValueError("Update in progress.")
+                    if path == "/api/import":
+                        g, new = lib.add(d["path"], d.get("system", "auto"))
+                        result = {"game": g, "added": new}
+                    elif path == "/api/scan":
+                        result = lib.scan(d["path"], d.get("system", "auto"))
+                    elif path == "/api/play":
+                        result = console.play(d["id"], bool(d.get("cold")))
+                    elif path == "/api/beacon":
+                        result = {"game": lib.add(ROOT / "extras" / "Beacon.gba")[0]}
+                    elif path == "/api/inbox":
+                        result = lib.scan(console.inbox, "auto")
+                    elif path == "/api/download":
+                        console.download(d)
+                    elif path == "/api/dismiss":
+                        lib.db["ignored"].append(d["path"])
+                        lib.db["review"] = [
+                            r for r in lib.db["review"] if r["path"] != d["path"]
+                        ]
+                        lib.save()
+                    elif path == "/api/profile":
+                        if d["value"] not in ["soft", "sharp", "pixel"]:
+                            raise ValueError("Unknown profile.")
+                        lib.db["profile"] = d["value"]
+                        lib.save()
+                    elif path == "/api/recover":
+                        g = lib.game(d["id"])
+                        if not g or console.active:
+                            raise ValueError("Close the running game first.")
+                        base = managed.folder(lib.path, g)
+                        prev = base / "previous.auto"
+                        if not prev.is_file() or not prev.stat().st_size:
+                            raise ValueError("Backup missing.")
+                        current = (
+                            base / "states" / (Path(g["path"]).stem + ".state.auto")
+                        )
+                        tmp = base / "restore.tmp"
+                        shutil.copyfile(prev, tmp)
+                        if current.exists():
+                            shutil.copyfile(current, base / "before-restore.auto")
+                        tmp.replace(current)
+                    elif path == "/api/runner":
+                        g = lib.game(d["id"])
+                        if (
+                            not g
+                            or console.active == d["id"]
+                            or d["runner"] not in ["standalone", "managed"]
+                        ):
+                            raise ValueError("Cannot change runner now.")
+                        g["runner"] = d["runner"]
+                        lib.save()
+                    elif path == "/api/display":
+                        console.screen = True
+                    elif path == "/api/update":
+                        if console.blocked():
+                            raise ValueError("Wait for the current task to finish.")
+                        console.updates.begin(d.get("install") is True)
+                    elif path == "/api/stop":
+                        console.stop()
+                    elif path == "/api/install":
+                        console.install(d["id"])
+                    elif path == "/api/quit":
+                        if console.blocked():
+                            raise ValueError(
+                                "Close the running game and wait for installations before quitting."
+                            )
+                        threading.Thread(
+                            target=self.server.shutdown, daemon=True
+                        ).start()
+                    elif path == "/api/override":
+                        k = d["id"]
+                        p = d["path"].strip()
+                        if k not in ENGINES:
+                            raise ValueError("Unknown engine")
+                        if p:
+                            fp = Path(p).expanduser().resolve()
+                            if not fp.is_file() or not os.access(fp, os.X_OK):
+                                raise ValueError("Choose an executable file.")
+                            lib.db["overrides"][k] = str(fp)
+                        else:
+                            lib.db["overrides"].pop(k, None)
+                        lib.save()
+                    elif path in ("/api/favorite", "/api/remove", "/api/rename"):
+                        g = lib.game(d["id"])
+                        if not g:
+                            raise ValueError("Game not found")
+                        if path == "/api/favorite":
+                            g["favorite"] = not g["favorite"]
+                        elif path == "/api/rename":
+                            name = d["name"].strip()
+                            if not name or len(name) > 200:
+                                raise ValueError("Name must be 1–200 characters")
+                            g["name"] = name
+                        else:
+                            if console.active == g["id"]:
+                                raise ValueError("Exit the game first.")
+                            lib.db["ignored"].append(g["path"])
+                            lib.db["games"].remove(g)
+                            lib.index.pop((g["path"], g["system"]), None)
+                        lib.save()
+                    else:
+                        return self.reply(404, {"error": "Not found"})
+                    self.reply(200, result)
+            except (
+                ValueError,
+                KeyError,
+                TypeError,
+                OSError,
+                subprocess.SubprocessError,
+            ) as e:
+                self.reply(400, {"error": str(e)})
+
+    return Handler
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--data", default=str(Path.home() / ".local/share/omniplay"))
+    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--console", action="store_true")
+    p.add_argument("--port", type=int, default=0)
+    a = p.parse_args()
+    lib = Library(a.data)
+    # One launcher per library prevents concurrent writes and conflicting games.
+    import fcntl
+
+    lock = (lib.path / "instance.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(
+            "OmniPlay already running for this library. Return to its existing window."
+        )
+    c = Console(lib)
+    if a.console and not lib.db.get("skip_inbox"):
+        lib.scan(c.inbox, "auto")
+    token = secrets.token_urlsafe(32)
+    server = ThreadingHTTPServer(("127.0.0.1", a.port), handler(c, token))
+    url = f"http://127.0.0.1:{server.server_port}/#{token}"
+    if not a.no_browser:
+        import shell
+
+        if (ROOT / ".provision").exists() and not c.provision.marker.exists():
+            c.install("defaults")
+        c.updates.begin()
+        return shell.run(server, c, url, a.console)
+    print(f"OmniPlay {VERSION}\nOpen: {url}", flush=True)
+
+    def terminate(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        # Do not forcibly close a running game on launcher shutdown.
+        if c.proc and c.proc.poll() is None:
+            print("Game left running; close it normally to preserve saves.")
+
+
+if __name__ == "__main__":
+    main()

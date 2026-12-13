@@ -1,0 +1,37 @@
+# Verification • Linux 0.3.0
+
+From the source directory, run the following with Python 3.10 or later.
+
+```bash
+python3 -m unittest discover -s tests
+python3 tests/real_engine.py
+python3 tests/video.py
+python3 tests/browser_smoke.py
+python3 tests/ui_fixture.py
+python3 tests/handheld.py
+python3 tests/full_stack.py
+```
+
+The first suite uses the standard library. The engine and framebuffer tests need native RetroArch and the mGBA libretro core. Use OMNIPLAY_CORES to point at a directory containing mgba_libretro.so. The browser scripts need Playwright for Python and chromium on PATH. The full-stack test requires both. Rebuilding extras/Beacon.gba is optional and requires keystone-engine 0.9.2 with python3 extras/build.py.
+
+## Checks performed
+
+- 20 unit/API tests including authenticated loopback access, mock transfers/checksums, a blocked private download destination, process lifecycle, format probes, companion files and review persistence.
+- Debian x86-64 headless RetroArch 1.20.0 with mGBA 0.10.5. Two same-name copies in separate paths launched in A–B–A order. Verified new state timestamps and a successful auto-load log. Tests use null video/audio and a timed 120-frame exit.
+- Direct mGBA core test checked the actual 240 × 160 game output and simulated 10 frames of D-pad input, moving the player from x=110 to x=130.
+- Headless Chromium exercised the launcher, local HTTP API, two simulated pads, TV layout at 1280 × 720, 1280 × 800 and 1920 × 1080, the arcade demo and custom test processes.
+- Isolated user install with autostart, browser launch of Beacon through RetroArch, restart from Resume, recovery action, uninstall and retained save file. This exercised install.sh with dependencies provided separately.
+
+## Before calling this hardware-ready
+
+1. Run setup-linux.sh on a fresh target OS. Record package versions and verify a reboot to the launcher. Test standalone Flathub setup and a permitted real HTTPS transfer, including interrupted network and low disk space.
+2. On each handheld, verify controller mapping, game focus, audio, sleep/wake, touchscreen, fan behavior and frame pacing on battery and AC. Test a normal checkpoint and reload after reboot.
+3. With the game closed, connect USB-C video, select the TV and HDMI audio, verify automatic sizing and test manual override. Repeat after disconnect and reconnect.
+4. Pair two physical Bluetooth pads, test the arcade demo, then configure two emulator ports and play a local multiplayer title. Verify the integrated pad does not take a guest slot. Disconnect and reconnect a guest.
+5. For each additional engine, record title, region, emulator/core build, firmware, display, performance, pause, clean exit, recovery and multiplayer. No commercial games, standalone engine gameplay, real Bluetooth devices, dock, GPU performance or handheld power profiles were tested here.
+
+## 0.3.0 validation
+
+The Qt shell test uses PyQt6 WebEngine and tests application startup, Settings, the built-in file picker and shutdown. Run QT_QPA_PLATFORM=offscreen python3 tests/qt_window.py for this smoke check.
+
+The release suite includes simulated GitHub metadata and archive downloads, checksum rejection, package verification, a failed swap rollback and a missing-package retry. The stable x86-64 Flathub catalog was queried with Flatpak 1.16.6. All configured IDs appeared. Full package installation, real signed release replacement on customer machines, physical pairing, hotplug and third-party game compatibility still require hardware testing.

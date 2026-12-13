@@ -1,0 +1,135 @@
+import json, tempfile, time, unittest, os, threading, urllib.request, urllib.error
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+from unittest.mock import patch
+from engines import detect, candidates, launch_command
+from omniplay import Library, Console, handler
+
+
+class Core(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.lib = Library(self.root / "data")
+        self.console = Console(self.lib)
+        self.rom = self.root / "Game with spaces.gba"
+        self.rom.write_bytes(b"placeholder")
+
+    def tearDown(self):
+        self.console.stop()
+        self.tmp.cleanup()
+
+    def test_detect(self):
+        self.assertEqual(detect("test.GBA"), "gba")
+        self.assertEqual(detect("a.nds"), "nds")
+        self.assertIsNone(detect("a.iso"))
+        self.assertIn("ps2", candidates("a.iso"))
+
+    def test_import_persistence(self):
+        g, new = self.lib.add(self.rom)
+        self.assertTrue(new)
+        self.assertFalse(self.lib.add(self.rom)[1])
+        self.assertEqual(
+            Library(self.lib.path).game(g["id"])["name"], "Game with spaces"
+        )
+
+    def test_manual_selection(self):
+        p = self.root / "disc.iso"
+        p.touch()
+        with self.assertRaises(ValueError):
+            self.lib.add(p)
+        self.assertEqual(self.lib.add(p, "ps2")[0]["system"], "ps2")
+        with self.assertRaises(ValueError):
+            self.lib.add(p, "gba")
+
+    def test_scan(self):
+        (self.root / "disc.iso").touch()
+        (self.root / "foo.nds").touch()
+        (self.root / "unrelated.txt").touch()
+        r = self.lib.scan(self.root, "auto")
+        self.assertEqual(r["added"], 2)
+        self.assertEqual(len(r["ambiguous"]), 1)
+
+    def test_launch_args(self):
+        with patch("engines.shutil.which", return_value=None):
+            cmd, mode = launch_command("mgba", self.rom, {}, {"io.mgba.mGBA"})
+        self.assertEqual(mode, "flatpak")
+        self.assertEqual(cmd[-1], str(self.rom))
+        self.assertIn(f"--filesystem={self.root}:ro", cmd)
+
+    def test_launch_switch(self):
+        p = self.root / "dummy"
+        p.write_text("#!/bin/sh\nsleep 30\n")
+        p.chmod(0o755)
+        self.lib.db["overrides"]["mgba"] = str(p)
+        a = self.lib.add(self.rom)[0]
+        bpath = self.root / "second.gba"
+        bpath.touch()
+        b = self.lib.add(bpath)[0]
+        self.console.play(a["id"])
+        self.assertEqual(self.console.state()["active"], a["id"])
+        with self.assertRaises(ValueError):
+            self.console.play(b["id"])
+        self.console.stop()
+        self.assertIsNone(self.console.state()["active"])
+        self.console.play(b["id"])
+        self.assertEqual(self.console.state()["active"], b["id"])
+
+    def test_normal_exit(self):
+        p = self.root / "dummy"
+        p.write_text("#!/bin/sh\nexit 0\n")
+        p.chmod(0o755)
+        self.lib.db["overrides"]["mgba"] = str(p)
+        a = self.lib.add(self.rom)[0]
+        self.console.play(a["id"])
+        self.console.proc.wait(timeout=2)
+        self.assertIsNone(self.console.state()["active"])
+        self.assertEqual(self.console.last_exit["code"], 0)
+
+    def test_http_auth_and_import(self):
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.console, "secret"))
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        url = f"http://127.0.0.1:{srv.server_port}"
+
+        def req(path, body=None, token="secret", origin=None):
+            headers = {"X-Omni-Token": token, "Content-Type": "application/json"}
+            if origin:
+                headers["Origin"] = origin
+            return urllib.request.urlopen(
+                urllib.request.Request(
+                    url + path,
+                    data=None if body is None else json.dumps(body).encode(),
+                    headers=headers,
+                ),
+                timeout=4,
+            )
+
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                req("/api/state", token="wrong")
+            self.assertEqual(e.exception.code, 403)
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                req(
+                    "/api/import",
+                    {"path": str(self.rom)},
+                    origin="https://evil.example",
+                )
+            self.assertEqual(e.exception.code, 403)
+            with req("/api/import", {"path": str(self.rom)}) as r:
+                g = json.load(r)["game"]
+            with req("/api/favorite", {"id": g["id"]}) as r:
+                self.assertEqual(r.status, 200)
+            with req("/api/state") as r:
+                self.assertTrue(json.load(r)["games"][0]["favorite"])
+            with req("/api/remove", {"id": g["id"]}) as r:
+                self.assertEqual(r.status, 200)
+            self.assertTrue(self.rom.exists())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join()
+
+
+if __name__ == "__main__":
+    unittest.main()
