@@ -11,6 +11,7 @@ fi
 sudo apt-get update
 packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez libsdl2-2.0-0 libxres1)
 packages+=(bubblewrap clamav clamav-freshclam libarchive-tools)
+packages+=(file yara xvfb x11-xkb-utils libxtst6 ca-certificates gpgv fonts-liberation)
 if ! /usr/bin/python3 -c 'import managed,sys; sys.exit(not managed.BUNDLED_BRIDGE)' 2>/dev/null; then
     packages+=(gcc libc6-dev)
 fi
@@ -30,6 +31,22 @@ engine_store="$HOME/.local/share/omniplay/engines"
 install -d -m 700 "$engine_store"
 staging=$(mktemp -d "$engine_store/.native-XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
+if [[ ! -x /opt/brave.com/brave/brave ]]; then
+    echo "Verifying the signed Brave Linux package…"
+    /usr/bin/python3 -c 'from devices import fetch_browser; from pathlib import Path; import sys; fetch_browser(Path(sys.argv[1]))' "$staging"
+    browser_deps=$(dpkg-deb -f "$staging/brave.deb" Depends | /usr/bin/python3 -c '
+import sys
+print(",".join(item for item in sys.stdin.read().split(",") if item.strip() != "brave-keyring"))')
+    sudo apt-get satisfy -y --no-install-recommends "$browser_deps"
+    dpkg-deb -x "$staging/brave.deb" "$staging/browser"
+    test -x "$staging/browser/opt/brave.com/brave/brave"
+    touch "$staging/browser/verified"
+    if [[ -d "$engine_store/browser" ]]; then mv -T "$engine_store/browser" "$staging/old-browser"; fi
+    if ! mv -T "$staging/browser" "$engine_store/browser"; then
+        if [[ -d "$staging/old-browser" ]]; then mv -T "$staging/old-browser" "$engine_store/browser"; fi
+        exit 1
+    fi
+fi
 (
     cd "$staging"
     apt-get download "${engines[@]}"

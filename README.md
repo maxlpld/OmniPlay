@@ -14,7 +14,7 @@ curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-
 
 The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OMNIS for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OMNIS later from Applications → OMNIS. Reinstalling keeps your library, games and saves.
 
-**Upgrading to 0.8.0** Run the command above once, even if you already updated inside OMNIS. It installs Bubblewrap, ClamAV, FreshClam and libarchive. Allow time for the first antivirus signature update. If the scanner is unavailable, skip the import and try again after the update.
+**Upgrading to 0.9.0** Run the command above once, even if you updated inside OMNIS. It installs Bubblewrap, ClamAV, FreshClam, libarchive, YARA, file and the virtual display. Allow time for the first antivirus signature update. Skip imports until all checks are available.
 
 ## Wii Remotes
 
@@ -111,11 +111,21 @@ The installer pins the Flathub remote signing key digest and uses Flatpak GPG ve
 3. Press Esc or Start + Select and choose **Save and exit**. Confirm and wait for the game to close.
 4. Check for **Resume**, open another game, then resume Beacon. An existing auto-state file enables Resume. A changed file triggers a save notice. Only the core can verify whether loading succeeds. Inspect Settings → System → Last game log if a state is rejected.
 
+## Private Brave (experimental)
+
+Open **Settings → Security & Brave → Open private Brave** in the Linux desktop app. A new browser profile and a separate Xvfb display start inside Bubblewrap. OMNIS displays the virtual screen and forwards input. The browser has no mount for your home folder, regular browser profile, desktop display or clipboard. The profile uses temporary memory. The only writable host folder is a fresh, empty download directory. The private network namespace is required. If it cannot start, the app blocks the session.
+
+1. Browse to a trusted HTTPS site. A connection broker allows public IPv4 destinations on port 443. Some sites will not work. Your public IP remains visible. Avoid logins and sensitive information.
+2. After downloading, choose **Finish & check** or press F10 to focus the controls. The browser stops before file selection. Choose one completed game or single-game archive. OMNIS discards the other temporary downloads. **Discard & close** discards everything in the session. A crash may leave temporary files on disk.
+3. OMNIS checks both archives and extracted files. Browser and direct downloads with alerts, extra archive members or incomplete coverage are blocked. The full-scan limit is 1800 MiB per file, including the extracted game. Passing a scan cannot establish that a download is harmless.
+
+OMNIS uses the system Brave binary at `/opt/brave.com/brave/brave` if present. Keep it updated through APT. Otherwise the installer verifies the [Brave Linux](https://brave.com/linux/) signing key, signed package index and package checksum and extracts a private copy without adding an APT source. Rerun the installer regularly to update that copy. The private browser requires refresh after 30 days.
+
 ## Import checks and isolation
 
 Choose **+ → File** and select a game or an archive containing one complete game. ZIP, 7z, RAR, tar, tar.gz, tar.bz2 and tar.xz are supported when libarchive can read them. Archive folders are flattened. The importer streams only the selected game to private staging, never runs archive contents, and warns about additional files. It refuses links, unsafe paths, encrypted entries, ambiguous collections and archives exceeding expansion or entry limits. Keep the original media for split images and sets with multiple tracks.
 
-ClamAV checks new imports locally, including scans, inbox downloads, Beacon, linked tracks, copied sidecars and older games moved with **Copy to OMNIS**. For archives OMNIS checks the container first and scans the extracted game before registration. A warning can mean a detection, an unusual header, missing or stale signatures, or a scan limit. Above 1800 MiB OMNIS attempts overlapping sections and warns about limited coverage. A successful scan can miss threats. Previous library entries are not automatically rescanned.
+ClamAV checks local signatures, YARA runs a small set of bundled rules for common executable and script patterns, and file identifies suspicious content types. These checks cover new imports, folder scans, Beacon, linked tracks, copied sidecars and older games moved with **Copy to OMNIS**. Archives and extracted games are checked separately. For local files above 1800 MiB OMNIS attempts overlapping sections and warns about limited coverage. Use **Library → game → Check files** to rescan an earlier entry. A failed rescan blocks playback. A matching SHA-256 confirms the stored bytes match the recorded copy. It cannot certify the original.
 
 - **Skip import** leaves the file alone. Use this when in doubt. **Import anyway** accepts the risk and records scan warnings in game details. Structural extraction failures cannot be overridden.
 - After copying, **Keep original** is the default. **Delete original** asks for a second confirmation, rechecks the copy and permanently unlinks the selected source. This bypasses Trash. It does not securely wipe media or remove additional files. For flagged files, confirming deletion before import discards the original without saving a game.
@@ -130,7 +140,7 @@ ClamAV checks new imports locally, including scans, inbox downloads, Beacon, lin
 - Place files in ~/Games/OmniPlay for scanning at console startup or choose Import → Scan inbox. Other folders and removable drives can be scanned too. Maintain stable mount paths. Removing an entry keeps the original game and saves, and skips its path on future scans. Reimport the file explicitly to undo that choice.
 - Use subfolders named ps1, ps2, gc, wii, xbox, x360, switch or switch2 for ambiguous formats. The scanner checks known extensions, selected disc headers, directory layouts and folder names. Automatic classification is a hint, not integrity or compatibility verification. An individual ambiguous file requires a console selection. Folder scans offer Review. Scans stop at 10,000 files. Split larger collections. Keep CUE/BIN and GDI tracks together.
 - To use local artwork, put a same-stem JPG, PNG or WebP up to 5 MiB next to the game. Restart after changing artwork.
-- Direct download accepts a public HTTPS link ending in a supported game or archive extension. Use only trusted games you have permission to download. Paste a publisher SHA-256 if available. The destination is the inbox. No overwrites, automatic execution, authenticated storefronts, or torrent handling. Transfers are single-job, with a 128 GiB cap and 512 MiB disk reserve. Interrupted downloads cannot resume. No external catalog or universal commercial download service is provided.
+- Direct download accepts a public HTTPS link ending in a supported game or archive extension. Use only trusted games you have permission to download. Paste a publisher SHA-256 if available. The file stays in temporary storage until checks pass. Interrupted downloads cannot resume.
 
 ## What runs
 

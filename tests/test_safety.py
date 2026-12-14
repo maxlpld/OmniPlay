@@ -105,7 +105,13 @@ class ImportTests(unittest.TestCase):
     def test_inbox_and_download_use_same_gate(self):
         inbox = self.c.inbox / "test.gba"
         inbox.write_bytes(b"test")
-        with patch("downloads.fetch", return_value=inbox), patch(
+
+        def fake_download(url, folder, *args):
+            target = folder / inbox.name
+            target.write_bytes(inbox.read_bytes())
+            return target
+
+        with patch("downloads.fetch", side_effect=fake_download), patch(
             "downloads.scan", return_value="test alert"
         ) as scan, patch.object(self.c, "ask", return_value="skip"):
             for kind in ("startup", "inbox", "scan", "download"):
@@ -115,6 +121,132 @@ class ImportTests(unittest.TestCase):
                 self.await_job()
                 self.assertFalse(self.c.lib.db["games"])
             self.assertEqual(scan.call_count, 4)
+
+    def test_strict_download_skips_even_if_user_would_override(self):
+        for warning in (
+            "YARA flagged Host_application",
+            "Scan incomplete.",
+            "unexpected type",
+        ):
+            temp = tempfile.TemporaryDirectory(dir=self.c.lib.path)
+            source = Path(temp.name) / "Sample.nds"
+            source.write_bytes(b"fixture")
+            with patch.object(self.c, "ask", side_effect=[source.name]) as ask, patch(
+                "downloads.scan", return_value=warning
+            ):
+                self.c.start_import("brave", {}, temp)
+                job = self.await_job()
+                ask.assert_called_once()
+            self.assertIn("blocked", job["message"])
+            self.assertFalse(source.exists())
+            self.assertFalse(self.c.lib.db["games"])
+
+    def test_browser_import_ignores_neighbors_and_blocks_modified_game(self):
+        temp = tempfile.TemporaryDirectory(dir=self.c.lib.path)
+        source = Path(temp.name) / "Sample.nds"
+        source.write_bytes(b"fixture")
+        source.with_suffix(".sav").write_bytes(b"not selected")
+        with patch.object(self.c, "ask", return_value=source.name), patch(
+            "downloads.scan", return_value=""
+        ):
+            self.c.start_import("brave", {}, temp)
+            job = self.await_job()
+        game = self.c.lib.game(job["game"])
+        stored = Path(game["path"])
+        self.assertEqual(stored.read_bytes(), b"fixture")
+        self.assertFalse(stored.with_suffix(".sav").exists())
+        self.assertFalse(source.exists())
+        stored.write_bytes(b"edited")
+        with self.assertRaisesRegex(ValueError, "Playback blocked"):
+            self.c.play(game["id"])
+        with patch("downloads.scan", return_value=""):
+            self.assertIn("checksum changed", self.c.recheck(game))
+
+    def test_download_size_limit_is_checked_before_extraction(self):
+        temp = tempfile.TemporaryDirectory(dir=self.c.lib.path)
+        source = Path(temp.name) / "Sample.zip"
+        source.write_bytes(b"fixture")
+        entry = (0, "Sample.nds", downloads.SCAN_LIMIT + 1)
+        with patch.object(self.c, "ask", return_value=source.name), patch(
+            "downloads.scan", return_value=""
+        ), patch("downloads.inspect_archive", return_value=(entry, 1)), patch(
+            "downloads.extract"
+        ) as extract:
+            self.c.start_import("brave", {}, temp)
+            job = self.await_job()
+        self.assertIn("1800 MiB", job["message"])
+        extract.assert_not_called()
+        self.assertFalse(source.exists())
+
+    def test_browser_accepts_only_regular_complete_entries(self):
+        folder = self.root / "incoming"
+        folder.mkdir()
+        (folder / "link.gba").symlink_to(self.p)
+        (folder / "game.zip.crdownload").write_bytes(b"not done")
+        (folder / "readme.txt").write_bytes(b"data")
+        (folder / "bad\u202e.gba").write_bytes(b"hidden")
+        with self.assertRaisesRegex(ValueError, "No complete"):
+            self.c.browser_file(folder)
+
+    def test_browser_requires_network_namespace(self):
+        with patch.object(
+            devices, "separate_network", return_value=False
+        ), self.assertRaisesRegex(ValueError, "blocked"):
+            devices.web_command(Path("/opt/brave.com/brave/brave"), self.root, 8, 9)
+        with patch.object(devices, "separate_network", return_value=True):
+            cmd = devices.web_command(
+                Path("/opt/brave.com/brave/brave"), self.root, 8, 9
+            )
+        self.assertIn("--unshare-net", cmd)
+        self.assertIn("--clearenv", cmd)
+        self.assertNotIn("--no-sandbox", cmd)
+        self.assertNotIn("--disable-userns", cmd)
+        self.assertEqual(cmd.count("--bind"), 1)
+        self.assertEqual(cmd[cmd.index("--bind") + 2], "/home/player/Downloads")
+        self.assertFalse(
+            any("Xauthority" in item or ".X11-unix" in item for item in cmd)
+        )
+
+    def test_browser_rejects_nonpublic_addresses_and_mixed_dns(self):
+        import socket
+
+        for addr in (
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "192.168.1.1",
+            "100.65.1.1",
+            "224.1.1.1",
+        ):
+            with patch.object(
+                socket,
+                "getaddrinfo",
+                return_value=[
+                    (0, 0, 0, "", ("1.1.1.1", 443)),
+                    (0, 0, 0, "", (addr, 443)),
+                ],
+            ), self.assertRaises(ValueError):
+                devices.public_endpoint("files.example.com")
+        for host in ("localhost", "a.local", "home.lan", "a:8080", "a.b/", "a.b\n"):
+            with self.assertRaises(ValueError):
+                devices.public_endpoint(host)
+
+    def test_scan_runs_all_checks_on_detection(self):
+        def fake(path, action, out, limit):
+            out.write(
+                b"Host_application /input"
+                if action == "yara"
+                else b"application/x-executable"
+            )
+            return 0, ""
+
+        with patch.object(downloads, "_clam", return_value="test alert"), patch.object(
+            downloads, "worker", side_effect=fake
+        ) as run:
+            result = downloads.scan(self.p, {})
+        self.assertEqual(run.call_count, 2)
+        for expected in ("test alert", "YARA", "Unexpected content"):
+            self.assertIn(expected, result)
 
 
 class SandboxTests(unittest.TestCase):

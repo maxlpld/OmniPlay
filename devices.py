@@ -19,8 +19,11 @@ from ctypes import (
     string_at,
 )
 from pathlib import Path
-from engines import candidates
+
+if __name__ != "__main__":
+    from engines import candidates
 import contextlib, struct, tempfile
+import socket, ipaddress, select, threading, json, mmap
 from functools import lru_cache
 
 
@@ -548,11 +551,10 @@ def process_ids(pid, namespaces=True):
         result.add(process)
         proc = Path("/proc") / str(process)
         try:
-            stack.extend(
-                map(
-                    int, (proc / "task" / str(process) / "children").read_text().split()
-                )
-            )
+            # A Flatpak helper or emulator thread can own the render subprocess.
+            for children in (proc / "task").glob("*/children"):
+                with contextlib.suppress(OSError):
+                    stack.extend(map(int, children.read_text().split()))
             if not namespaces:
                 continue
             for line in (proc / "status").read_text().splitlines():
@@ -569,7 +571,7 @@ def game_window(x11, pid):
     choices = []
     for window in x11.property(x11.root, "_NET_CLIENT_LIST"):
         types = x11.property(window, "_NET_WM_WINDOW_TYPE")
-        if types and types[0] != normal:
+        if types and normal not in types:
             continue
         if x11.property(window, "WM_TRANSIENT_FOR") or x11.owner(window) not in owned:
             continue
@@ -710,11 +712,553 @@ def place(engine, pid, rectangles):
         x11.close()
 
 
+WEB_SIZE = (1280, 720)
+WEB_BYTES = WEB_SIZE[0] * WEB_SIZE[1] * 4
+WEB_EVENT = struct.Struct("!iiii")
+
+
+def fetch_browser(work):
+    """Verify the stable APT index and package without changing the host's apt sources."""
+    import hashlib, email.utils
+
+    work = work.resolve()
+
+    def get(name, remote, checksum=None):
+        destination = work / name
+        subprocess.run(
+            [
+                "curl",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--retry",
+                "2",
+                "--max-time",
+                "360",
+                "-fsSL",
+                "-o",
+                str(destination),
+                "https://brave-browser-apt-release.s3.brave.com/" + remote,
+            ],
+            check=True,
+        )
+        if checksum:
+            h = hashlib.sha256()
+            with destination.open("rb") as stream:
+                while buf := stream.read(1 << 20):
+                    h.update(buf)
+            if h.hexdigest() != checksum:
+                raise ValueError("Brave checksum mismatch: " + name)
+        return destination
+
+    key = get(
+        "release.gpg",
+        "brave-browser-archive-keyring.gpg",
+        "c85e85aa3d1783ffaa649ee8dbbc22af7f87192d304602d37e3018226b394788",
+    )
+    release = get("InRelease", "dists/stable/InRelease")
+    verified = work / "Release"
+    subprocess.run(
+        ["gpgv", "--keyring", str(key), "--output", str(verified), str(release)],
+        check=True,
+    )
+    manifest = verified.read_text()
+    stamp = email.utils.parsedate_to_datetime(
+        re.search(r"^Date: (.+)$", manifest, re.M)[1]
+    ).timestamp()
+    if not -86400 < time.time() - stamp < 30 * 86400:
+        raise ValueError("Brave package index is out of date.")
+    checksum = re.search(
+        r"^ ([0-9a-f]{64})\s+\d+ main/binary-amd64/Packages$", manifest, re.M
+    )[1]
+    index = get("Packages", "dists/stable/main/binary-amd64/Packages", checksum)
+    newest = None
+    for stanza in index.read_text().split("\n\n"):
+        fields = dict(re.findall(r"^([A-Za-z0-9-]+): (.*)$", stanza, re.M))
+        if (
+            fields.get("Package") != "brave-browser"
+            or fields.get("Architecture") != "amd64"
+        ):
+            continue
+        if (
+            not newest
+            or subprocess.run(
+                [
+                    "dpkg",
+                    "--compare-versions",
+                    fields["Version"],
+                    "gt",
+                    newest["Version"],
+                ]
+            ).returncode
+            == 0
+        ):
+            newest = fields
+    if not newest or not re.fullmatch(
+        r"pool/main/b/brave-browser/brave-browser_[\w.+~-]+_amd64.deb",
+        newest["Filename"],
+    ):
+        raise ValueError("No compatible stable Brave package.")
+    get("brave.deb", newest["Filename"], newest["SHA256"])
+
+
+def _relay(a, b):
+    a.settimeout(30)
+    b.settimeout(30)
+    while True:
+        ready, _, _ = select.select([a, b], [], [], 90)
+        if not ready:
+            return
+        for src in ready:
+            data = src.recv(65536)
+            if not data:
+                return
+            (b if src is a else a).sendall(data)
+
+
+def public_endpoint(host):
+    """Resolve once and connect to the vetted address. Never accept a client IP override."""
+    host = host.lower()
+    if (
+        len(host) > 253
+        or "." not in host
+        or host.endswith(
+            (
+                ".local",
+                ".internal",
+                ".localhost",
+                ".lan",
+                ".home",
+                ".onion",
+                ".arpa",
+                ".invalid",
+                ".test",
+            )
+        )
+        or not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+            for part in host.split(".")
+        )
+    ):
+        raise ValueError("Invalid address")
+    addresses = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    for _, _, _, _, (addr, _) in addresses:
+        ip = ipaddress.ip_address(addr)
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback:
+            raise ValueError("Private destination")
+    return addresses[0][4][0]
+
+
+def _tunnel(client, slots):
+    try:
+        with client:
+            client.settimeout(8)
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = client.recv(2048)
+                if not chunk or len(data) + len(chunk) > 16384:
+                    return
+                data += chunk
+            headers, rest = data.split(b"\r\n\r\n", 1)
+            match = re.fullmatch(
+                rb"CONNECT ([a-zA-Z0-9.-]{1,253}):443 HTTP/1\.[01]",
+                headers.split(b"\r\n", 1)[0],
+            )
+            if not match or rest:
+                client.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                return
+            address = public_endpoint(match[1].decode("ascii"))
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as peer:
+                peer.settimeout(10)
+                peer.connect((address, 443))
+                client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                _relay(client, peer)
+    except (OSError, ValueError, IndexError):
+        pass
+    finally:
+        slots.release()
+
+
+def _broker(channel):
+    # The child only ever receives Unix stream endpoints. No host IP sockets.
+    slots = threading.BoundedSemaphore(32)
+    with channel, contextlib.suppress(OSError):
+        while channel.recv(1) == b"C":
+            if not slots.acquire(timeout=10):
+                return
+            local, remote = socket.socketpair()
+            with remote:
+                socket.send_fds(channel, [b"C"], [remote.fileno()])
+            threading.Thread(target=_tunnel, args=(local, slots), daemon=True).start()
+
+
+def _browser_proxy(channel):
+    def forward(conn, fd):
+        with conn, socket.socket(fileno=fd) as peer, contextlib.suppress(OSError):
+            _relay(conn, peer)
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 8181))
+        listener.listen(32)
+        while True:
+            client, _ = listener.accept()
+            channel.sendall(b"C")
+            _, fds, _, _ = socket.recv_fds(channel, 1, 1)
+            if not fds:
+                client.close()
+                return
+            threading.Thread(target=forward, args=(client, fds[0]), daemon=True).start()
+
+
+def _virtual_display(frame_fd, program):
+    """Run inside the private namespace. Only fixed-size raw pixels go to Qt."""
+    directory = Path("/tmp/screen")
+    directory.mkdir(mode=0o700)
+    screen = directory / "Xvfb_screen0"
+    server = subprocess.Popen(
+        [
+            "/usr/bin/Xvfb",
+            ":88",
+            "-screen",
+            "0",
+            "1280x720x24",
+            "-fbdir",
+            str(directory),
+            "-noreset",
+            "-nolisten",
+            "tcp",
+        ],
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(150):
+            if server.poll() is not None:
+                raise RuntimeError("Virtual display could not start.")
+            if screen.exists() and screen.stat().st_size > WEB_BYTES:
+                try:
+                    x = X11()
+                    break
+                except RuntimeError:
+                    pass
+            time.sleep(0.025)
+        else:
+            raise RuntimeError("No private display.")
+        test = CDLL("libXtst.so.6")
+        for name in (
+            "XTestFakeButtonEvent",
+            "XTestFakeKeyEvent",
+            "XTestFakeMotionEvent",
+        ):
+            getattr(test, name).argtypes = (
+                [c_void_p, c_int, c_int, c_ulong]
+                if name != "XTestFakeMotionEvent"
+                else [c_void_p, c_int, c_int, c_int, c_ulong]
+            )
+        x.lib.XKeysymToKeycode.argtypes = [c_void_p, c_ulong]
+        x.lib.XKeysymToKeycode.restype = c_ubyte
+        display = x.display
+        with open(screen, "rb") as stream, mmap.mmap(
+            stream.fileno(), 0, access=mmap.ACCESS_READ
+        ) as pixels, mmap.mmap(frame_fd, WEB_BYTES) as target:
+            proc = subprocess.Popen(program, stdin=subprocess.DEVNULL)
+            start = time.monotonic()
+            while proc.poll() is None and server.poll() is None:
+                target[:] = pixels[-WEB_BYTES:]
+                if time.monotonic() - start < 5:
+                    # Xvfb has no desktop or window manager.
+                    children = POINTER(c_ulong)()
+                    n = c_int()
+                    x.lib.XQueryTree(
+                        display,
+                        x.root,
+                        byref(c_ulong()),
+                        byref(c_ulong()),
+                        byref(children),
+                        byref(n),
+                    )
+                    for i in range(n.value - 1, -1, -1):
+                        w = children[i]
+                        geo = x.geometry(w)
+                        if geo and geo[2] >= 700 and geo[3] >= 400:
+                            x.lib.XSetInputFocus(display, w, 2, 0)
+                            break
+                    if children:
+                        x.lib.XFree(children)
+                ready, _, _ = select.select([0], [], [], 0.045)
+                if ready:
+                    data = os.read(0, WEB_EVENT.size * 128)
+                    if not data:
+                        return
+                    for kind, a, b, c in WEB_EVENT.iter_unpack(data):
+                        if kind == 0:
+                            test.XTestFakeMotionEvent(display, 0, a, b, 0)
+                        elif kind == 1:
+                            test.XTestFakeButtonEvent(display, a, b, 0)
+                        elif kind == 2:
+                            code = x.lib.XKeysymToKeycode(display, a)
+                            if code:
+                                test.XTestFakeKeyEvent(display, code, b, 0)
+                        elif kind == 3:
+                            # Translate typed characters using the private display's US map.
+                            key = chr(a)
+                            shifted = '~!@#$%^&*()_+{}|:"<>?'
+                            if key in shifted:
+                                key = "\x601234567890-=[]\\;',./"[shifted.index(key)]
+                            code = x.lib.XKeysymToKeycode(display, ord(key.lower()[0]))
+                            if code:
+                                shift = chr(a) in shifted or chr(a).isupper()
+                                if shift:
+                                    test.XTestFakeKeyEvent(display, 50, 1, 0)
+                                test.XTestFakeKeyEvent(display, code, 1, 0)
+                                test.XTestFakeKeyEvent(display, code, 0, 0)
+                                if shift:
+                                    test.XTestFakeKeyEvent(display, 50, 0, 0)
+                x.lib.XFlush(display)
+            if proc.poll() != 0:
+                raise RuntimeError("Brave did not start or closed unexpectedly.")
+    finally:
+        server.terminate()
+        server.wait(timeout=3)
+
+
+def browser_child(fd, channel):
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (3 << 30, 3 << 30))
+    Path("/tmp/runtime").mkdir(mode=0o700)
+    profile = Path("/tmp/profile/Default")
+    profile.mkdir(parents=True)
+    prefs = {
+        "download": {
+            "default_directory": "/home/player/Downloads",
+            "prompt_for_download": False,
+            "directory_upgrade": True,
+        },
+        "credentials_enable_service": False,
+        "autofill": {"profile_enabled": False, "credit_card_enabled": False},
+        "profile": {
+            "password_manager_enabled": False,
+            "default_content_setting_values": dict.fromkeys(
+                [
+                    "geolocation",
+                    "notifications",
+                    "media_stream_mic",
+                    "media_stream_camera",
+                    "automatic_downloads",
+                    "popups",
+                    "clipboard",
+                    "midi_sysex",
+                ],
+                2,
+            ),
+        },
+        "webrtc": {"ip_handling_policy": "disable_non_proxied_udp"},
+        "safebrowsing": {"enabled": True},
+        "enable_do_not_track": True,
+    }
+    (profile / "Preferences").write_text(json.dumps(prefs))
+    threading.Thread(
+        target=_browser_proxy, args=(socket.socket(fileno=channel),), daemon=True
+    ).start()
+    _virtual_display(
+        fd,
+        [
+            "/opt/brave/brave",
+            "--user-data-dir=/tmp/profile",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+            "--disable-extensions",
+            "--disable-breakpad",
+            "--disable-gpu",
+            "--disable-quic",
+            "--disable-background-networking",
+            "--ozone-platform=x11",
+            "--window-size=1280,720",
+            "--window-position=0,0",
+            "--proxy-server=http://127.0.0.1:8181",
+            "--proxy-bypass-list=<-loopback>",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--password-store=basic",
+            "https://search.brave.com/",
+        ],
+    )
+
+
+def web_command(executable, folder, frame, channel):
+    # Chromium needs its own nested user namespace. Keep its sandbox enabled.
+    if not separate_network():
+        raise ValueError("Brave needs a private network namespace. Browser blocked.")
+    args = [
+        "/usr/bin/bwrap",
+        "--die-with-parent",
+        "--unshare-user",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--hostname",
+        "omnis",
+        "--cap-drop",
+        "ALL",
+        "--clearenv",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--size",
+        str(768 << 20),
+        "--tmpfs",
+        "/tmp",
+        "--size",
+        str(128 << 20),
+        "--tmpfs",
+        "/dev/shm",
+        "--chdir",
+        "/tmp",
+    ]
+    for name in ("bin", "sbin", "lib", "lib64"):
+        args += ["--symlink", "usr/" + name, "/" + name]
+    for path in (
+        "/etc/fonts",
+        "/etc/ld.so.cache",
+        "/etc/ssl/certs",
+        "/etc/ca-certificates",
+        "/etc/X11/xkb",
+    ):
+        if Path(path).exists():
+            args += ["--ro-bind", path, path]
+    args += [
+        "--ro-bind",
+        str(executable.parent),
+        "/opt/brave",
+        "--ro-bind",
+        str(Path(__file__).resolve()),
+        "/browser.py",
+        "--bind",
+        str(folder),
+        "/home/player/Downloads",
+    ]
+    for key, value in dict(
+        HOME="/home/player",
+        DISPLAY=":88",
+        PATH="/usr/bin:/bin",
+        LANG="C.UTF-8",
+        XDG_RUNTIME_DIR="/tmp/runtime",
+        XDG_CONFIG_HOME="/tmp/config",
+        XDG_CACHE_HOME="/tmp/cache",
+        XDG_DATA_HOME="/tmp/data",
+    ).items():
+        args += ["--setenv", key, value]
+    return args + [
+        "--",
+        "/usr/bin/python3",
+        "-I",
+        "-S",
+        "/browser.py",
+        "brave",
+        str(frame),
+        str(channel),
+    ]
+
+
+def spawn_session(command, **kwargs):
+    """Keep the spawning thread alive while Bubblewrap needs its parent.
+
+    On Linux a parent-death signal can fire when the HTTP request thread
+    returns. Leave reaping to the regular Popen poll/wait owner.
+    """
+    from concurrent.futures import Future
+
+    started = Future()
+
+    def run():
+        try:
+            proc = subprocess.Popen(command, **kwargs)
+        except Exception as exc:
+            started.set_exception(exc)
+            return
+        started.set_result(proc)
+        with contextlib.suppress(ChildProcessError):
+            os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
+
+    threading.Thread(target=run, daemon=True).start()
+    return started.result()
+
+
+class PrivateBrowser:
+    def __init__(self, root):
+        import fcntl
+
+        executable = Path("/opt/brave.com/brave/brave")
+        if not executable.is_file():
+            executable = root / "engines/browser/opt/brave.com/brave/brave"
+            stamp = root / "engines/browser/verified"
+            if not stamp.is_file() or time.time() - stamp.stat().st_mtime > 30 * 86400:
+                raise ValueError(
+                    "Refresh private Brave with the latest OMNIS installer."
+                )
+        if not executable.is_file() or executable.resolve() != executable:
+            raise ValueError("Brave is missing. Run the latest OMNIS installer.")
+        if not Path("/usr/bin/Xvfb").is_file():
+            raise ValueError("Missing virtual display. Run the latest OMNIS installer.")
+        self.temp = tempfile.TemporaryDirectory(dir=root, prefix=".web-")
+        self.folder = Path(self.temp.name)
+        self.proc = None
+        self.frame = os.memfd_create(
+            "OMNIS browser", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING
+        )
+        local, remote = socket.socketpair()
+        try:
+            with remote:
+                os.ftruncate(self.frame, WEB_BYTES)
+                fcntl.fcntl(
+                    self.frame,
+                    fcntl.F_ADD_SEALS,
+                    fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL,
+                )
+                args = web_command(executable, self.folder, self.frame, remote.fileno())
+                self.proc = spawn_session(
+                    args,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    env={"PATH": "/usr/bin:/bin"},
+                    pass_fds=(self.frame, remote.fileno()),
+                    bufsize=0,
+                )
+                os.set_blocking(self.proc.stdin.fileno(), False)
+            threading.Thread(target=_broker, args=(local,), daemon=True).start()
+        except Exception:
+            local.close()
+            self.stop()
+            self.temp.cleanup()
+            raise
+
+    def stop(self):
+        if self.proc:
+            self.proc.stdin.close()
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait(timeout=5)
+        if self.frame is not None:
+            os.close(self.frame)
+            self.frame = None
+
+
 if __name__ == "__main__":
     try:
         engine, pid, *coords = sys.argv[1:]
         coords = list(map(int, coords))
-        if engine == "host":
+        if engine == "brave":
+            browser_child(int(pid), coords[0])
+        elif engine == "host":
             host_game(int(pid), coords[0])
         else:
             place(
@@ -758,7 +1302,11 @@ def uninstall(app, mode, check_lock=True):
                             result.stderr.strip() or f"Could not trash {folder}"
                         )
         else:
-            for folder in (data / "engines/flatpak", data / "engines/native"):
+            for folder in (
+                data / "engines/flatpak",
+                data / "engines/native",
+                data / "engines/browser",
+            ):
                 if folder.is_dir() and not folder.is_symlink():
                     shutil.rmtree(folder)
         if mode == "keep":

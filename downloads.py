@@ -113,6 +113,36 @@ def valid_name(name):
     )
 
 
+# Small, auditable local rules. YARA complements the distribution's AV database.
+RULES = r"""
+rule Host_application {
+    condition:
+        uint32(0) == 0x464c457f or
+        (uint16(0) == 0x5a4d and uint32(uint32(0x3c)) == 0x4550) or
+        uint32(0) == 0xfeedfacf or uint32(0) == 0xfeedface or
+        (uint32(0) == 76 and uint32(4) == 0x00021401)
+}
+rule Desktop_launcher_or_script {
+    strings:
+        $desktop = "[Desktop Entry]" ascii
+        $exec = "Exec=" ascii
+        $interpreter = "#!" ascii
+        $powershell = "powershell" ascii wide nocase
+        $encoded = "-encodedcommand" ascii wide nocase
+        $batch = "@echo off" nocase
+    condition:
+        ($desktop in (0..4096) and $exec in (0..16384)) or
+        $interpreter at 0 or $batch in (0..3) or
+        ($powershell in (0..16384) and $encoded in (0..16384))
+}
+rule Antivirus_test_marker {
+    strings:
+        $test = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!"
+    condition:
+        $test
+}
+"""
+
 if __name__ == "__main__":
     import resource
 
@@ -123,6 +153,11 @@ if __name__ == "__main__":
     limit(resource.RLIMIT_AS, 4 << 30)
     limit(resource.RLIMIT_CPU, 600)
     limit(resource.RLIMIT_CORE, 0)
+    if sys.argv[2] == "yara":
+        Path("/tmp/check.yar").write_text(RULES)
+        os.execv("/yara", ["/yara", "--timeout=480", "/tmp/check.yar", "/input"])
+    if sys.argv[2] == "mime":
+        os.execv("/usr/bin/file", ["file", "-b", "--mime-type", "--", "/input"])
     if sys.argv[2] == "scan":
         os.execv(
             "/scanner",
@@ -148,7 +183,9 @@ if __name__ == "__main__":
 
 
 SCANNER = Path("/usr/bin/clamscan")
+YARA = Path("/usr/bin/yara")
 DATABASE = Path("/var/lib/clamav")
+SCAN_LIMIT = 1800 << 20
 
 
 def worker(path, action, out, limit):
@@ -161,6 +198,8 @@ def worker(path, action, out, limit):
             str(Path(__file__).resolve()),
             "/worker.py",
         ]
+        if action == "yara":
+            args += ["--ro-bind", str(YARA), "/yara"]
         if action == "scan":
             args += [
                 "--ro-bind",
@@ -247,7 +286,7 @@ def _scan(path):
     )
 
 
-def scan(path, job):
+def _clam(path, job):
     """Return a warning on any detection, missing coverage or scanner failure."""
     job["message"] = "Checking with ClamAV…"
     if not SCANNER.is_file() or not DATABASE.is_dir():
@@ -256,7 +295,7 @@ def scan(path, job):
         length = path.stat().st_size
         if not length:
             return "Empty file."
-        block = 1800 << 20
+        block = SCAN_LIMIT
         if length <= block:
             return _scan(path)
         # ClamAV cannot inspect the whole container beyond its size limit.
@@ -283,6 +322,68 @@ def scan(path, job):
         return "Limited scan. ClamAV checked overlapping sections but cannot verify the whole container."
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         return "Scan incomplete. " + str(exc)
+
+
+def scan(path, job):
+    warnings = [_clam(path, job)]
+    for action, label in (("yara", "YARA"), ("mime", "File type")):
+        job["message"] = "Checking · " + label
+        try:
+            with tempfile.TemporaryFile() as output:
+                status, error = worker(path, action, output, 1 << 20)
+                output.seek(0)
+                value = output.read(1024).decode("utf8", "replace").strip()
+            if status or error:
+                warnings.append(
+                    label + " check incomplete. Check the OMNIS installation."
+                )
+            elif action == "yara" and value:
+                warnings.append(
+                    "YARA flagged "
+                    + ", ".join(
+                        line.split()[0] for line in value.splitlines() if line.strip()
+                    )
+                )
+            elif action == "mime":
+                if "/" not in value or value.startswith("ERROR"):
+                    warnings.append("File type check incomplete.")
+                elif value in {
+                    "application/x-dosexec",
+                    "application/x-executable",
+                    "application/x-sharedlib",
+                    "application/x-pie-executable",
+                    "application/x-ms-shortcut",
+                    "application/x-msdownload",
+                    "application/vnd.microsoft.portable-executable",
+                    "application/x-mach-binary",
+                    "application/x-shellscript",
+                    "application/javascript",
+                    "text/html",
+                    "text/javascript",
+                    "application/pdf",
+                    "application/x-desktop",
+                    "application/x-msi",
+                    "application/x-bat",
+                    "image/svg+xml",
+                } or value.startswith("text/x-"):
+                    warnings.append("Unexpected content · " + value)
+                elif (
+                    not archive(path)
+                    and path.suffix.lower() != ".vpk"
+                    and value
+                    in {
+                        "application/zip",
+                        "application/x-rar",
+                        "application/vnd.rar",
+                        "application/x-7z-compressed",
+                        "application/gzip",
+                        "application/x-xz",
+                    }
+                ):
+                    warnings.append("Archive disguised as a game.")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            warnings.append(label + " check incomplete.")
+    return " ".join(x for x in warnings if x)
 
 
 class PublicHTTPS(http.client.HTTPSConnection):
@@ -346,9 +447,9 @@ def fetch(url, root, expected, status):
             ).lower().startswith("text/"):
                 raise ValueError("Expected a game file. HTTP " + str(response.status))
             total = response.length
-            limit = min(128 * 1024**3, shutil.disk_usage(root).free - 512 * 1024**2)
+            limit = min(SCAN_LIMIT, shutil.disk_usage(root).free - 512 * 1024**2)
             if (total or 0) > limit:
-                raise ValueError("Insufficient space or file exceeds 128 GiB.")
+                raise ValueError("Insufficient space or file exceeds 1800 MiB.")
             digest = hashlib.sha256()
             size = 0
             with tempfile.NamedTemporaryFile(dir=root, prefix=".partial-") as tmp:
@@ -456,6 +557,8 @@ def cover_urls(game):
                 "I": "IT",
             }.get(code[3], "EN")
             yield f"https://art.gametdb.com/wii/cover/{region}/{code}.png"
+            if region != "EN":
+                yield f"https://art.gametdb.com/wii/cover/EN/{code}.png"
     system = BOXART_SYSTEMS.get(game["system"])
     if system:
         for name in cover_names(game):

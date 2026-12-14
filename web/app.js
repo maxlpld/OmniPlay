@@ -479,6 +479,7 @@ const categories = [
   ["keys", "keys", "Keyboard"],
   ["devices", "pad", "Controllers"],
   ["screens", "tune", "DS & 3DS"],
+  ["privacy", "info", "Security & Brave"],
   ["engines", "chip", "Engines"],
   ["updates", "update", "Updates"],
   ["system", "info", "System"],
@@ -492,6 +493,7 @@ function settingsBody() {
   if (!target) return;
   const title = categories.find((c) => c[0] === section)[2];
   const pages = {
+    privacy: `<div class="panel"><h3>Private Brave</h3><p>Browse HTTPS sites in a temporary profile. Your usual cookies, files and clipboard stay outside. Websites can still see your public IP. Avoid signing in.</p><button class="primary" data-brave>Open private Brave</button><p class="muted">Wait for a download to finish, then choose Finish &amp; check. Select one game or archive to import. Closing discards temporary downloads.</p></div><div class="panel"><h3>Download protection</h3><p>ClamAV checks signatures, YARA looks for suspicious patterns and file checks look for disguised applications. Archives get a second check after extraction.</p><p>Browser and direct downloads require every check to pass. Large files above 1800 MiB cannot pass a full scan. No scanner can guarantee safety.</p><p>For an existing game, open Library → game → Check files.</p></div>`,
     general: `<div class="panel"><div class="row"><div><strong>Window mode</strong><small>F11 to switch at any time</small></div><button data-fullscreen>${state.window_mode === "console" ? "Switch to desktop" : "Switch to console"}</button></div><div class="row"><strong>Interface size</strong><button data-tv>Automatic</button></div><div class="row"><strong>Display</strong><button data-panel="display">Move to next display</button></div></div><div class="panel"><h3>Picture</h3>${profileButtons()}</div><button data-demo>${icon("play")}Play arcade demo</button>`,
     devices: `<div class="panel"><h3>Connected controllers</h3><p id="pads"></p><button data-panel="bluetooth">Pair controllers</button></div><div class="panel"><h3>Wii</h3><button data-wii-settings>Wii Remotes & accessories ${icon("right")}</button></div>`,
     screens: `<div class="panel"><h3>Dual screens</h3><p>Choose your device, screen layout and TV connection.</p><button data-ds-settings>DS & 3DS screens ${icon("right")}</button></div>`,
@@ -808,7 +810,7 @@ function render() {
         "Add games to your library from this device or a direct link.",
       ) +
       '<div class="import-grid">' +
-      `<div class="panel"><h2>Game files</h2><p class="muted">ClamAV checks every import. OMNIS copies single games and unpacks ZIP, 7z, RAR and tar archives in isolation. Keep multi-file games together.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon</button></div><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. Single games and archives are supported.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download and check</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div></div>`;
+      `<div class="panel"><h2>Game files</h2><p class="muted">ClamAV, YARA and file type checks run on every import. OMNIS copies single games and unpacks ZIP, 7z, RAR and tar archives in isolation. Keep multi-file games together.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon</button></div><h3>Private downloads</h3><button data-brave>Open private Brave</button><p class="muted">Temporary session · finish downloading before closing. Only files that pass every check can be imported.</p><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. Single games and archives are supported.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download and check</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div></div>`;
   } else if (view === "settings") settings();
 }
 function preferenceSelect(id, title, options, current) {
@@ -1209,6 +1211,9 @@ function storageInfo(g) {
 let question = null, lastImport = "", progressJob = "";
 async function beginImport(kind, data = {}) {
   const { id } = await api(kind, data);
+  await watchImport(id);
+}
+async function watchImport(id) {
   progressJob = id;
   openModal('<div class="eyebrow">Import</div><h2>Checking files</h2><p id="fileName"></p><progress></progress><p id="copyStatus">Preparing…</p>');
   await refresh();
@@ -1240,7 +1245,7 @@ function importStatus(job) {
     }
     if (!q || question || (modal.open && !$("#copyStatus"))) return;
     question = q;
-    const titles = {warning:"Review this file", stored:"Game saved", erase:"Delete the original?",system:"Choose a console"};
+    const titles = {warning:"Review this file", stored:"Game saved", erase:"Delete the original?",system:"Choose a console",download:"Check a download"};
     const labels = {skip:"Skip import",keep:"Keep original",delete:"Delete original…",erase:"Delete permanently",override:"Import anyway"};
     openModal(`<div class="eyebrow">Import · OMNIS</div><h2>${titles[q.kind]}</h2>
       <p><bdi>${esc(q.path)}</bdi></p>
@@ -1255,8 +1260,8 @@ function importStatus(job) {
   if (progressJob === job.id) {
     progressJob = "";
     if ($("#copyStatus")) closeModal();
-    if (job.game && job.kind === "import") go("library");
-    if (job.game && ["beacon","store"].includes(job.kind)) details(job.game);
+    if (job.game && ["import","brave","download"].includes(job.kind)) go("library");
+    if (job.game && ["beacon","store","recheck"].includes(job.kind)) details(job.game);
   }
   if ($("#importResult")) $("#importResult").textContent = job.message;
   if (job.kind !== "startup" || job.message !== "0 added · 0 skipped") toast(job.message);
@@ -1265,7 +1270,7 @@ function details(id) {
   const g = game(id);
   if (!g) return;
   openModal(
-    `<div class="eyebrow">${esc(label(g))}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
+    `<div class="eyebrow">${esc(label(g))}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
   );
 }
 async function play(id, cold = false) {
@@ -1316,7 +1321,16 @@ document.addEventListener(
     const b = e.target.closest("button");
     if (!b || b.id === "fullscreen" || b.id === "closeModal") return;
     const d = b.dataset;
-    if (d.decision) await answerImport(d.decision);
+    if (d.brave !== undefined) {
+      await api("brave",{});
+      toast("Starting private Brave…");
+    } else if (d.recheck) await beginImport("recheck",{id:d.recheck});
+    else if (d.refreshCover) {
+      await api("retry-cover",{id:d.refreshCover});
+      covers.delete(d.refreshCover);
+      render();
+      details(d.refreshCover);
+    } else if (d.decision) await answerImport(d.decision);
     else if (d.session) await session(d.session);
     else if (d.quick !== undefined) quick(d.quick);
     else if (d.applyLayout !== undefined) {

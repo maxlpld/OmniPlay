@@ -2,6 +2,7 @@
 
 import os, sys, threading, signal, subprocess, json, time
 import managed
+import devices, shutil
 from PyQt6.QtWidgets import QWidget
 from PyQt6.QtGui import QImage, QPainter, QFont, QColor
 from PyQt6.QtCore import QEvent, QRectF
@@ -27,7 +28,10 @@ class Page(QWebEnginePage):
 
 class Window(QWebEngineView):
     def closeEvent(self, event):
-        if self.console.surface:
+        if self.console.browser:
+            self.private.finish(False)
+            event.ignore()
+        elif self.console.surface:
             if not self.console.surface.paused and not self.console.surface.closing:
                 self.console.session("pause")
             event.ignore()
@@ -42,6 +46,229 @@ class Window(QWebEngineView):
             event.ignore()
         else:
             super().closeEvent(event)
+
+
+class BrowserCanvas(QWidget):
+    """Forward input only while focused. Never connect the browser to the host display."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.raw = None
+        self.region = QRectF()
+        self.down = {}
+
+    def send(self, kind, a, b=0):
+        session = self.parentWidget().view.console.browser
+        if session:
+            try:
+                session.proc.stdin.write(devices.WEB_EVENT.pack(kind, a, b, 0))
+            except OSError:
+                pass
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#070911"))
+        if not self.raw:
+            return
+        w, h = devices.WEB_SIZE
+        ratio = min(self.width() / w, self.height() / h)
+        self.region = QRectF(
+            (self.width() - w * ratio) / 2,
+            (self.height() - h * ratio) / 2,
+            w * ratio,
+            h * ratio,
+        )
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(
+            self.region, QImage(self.raw, w, h, w * 4, QImage.Format.Format_RGB32)
+        )
+
+    def mouseMoveEvent(self, e):
+        if self.region.contains(e.position()):
+            point = e.position() - self.region.topLeft()
+            self.send(
+                0,
+                int(point.x() * 1280 / self.region.width()),
+                int(point.y() * 720 / self.region.height()),
+            )
+
+    def mousePressEvent(self, e):
+        self.setFocus()
+        self.mouseMoveEvent(e)
+        if self.region.contains(e.position()):
+            self.send(1, 3 if e.button() == Qt.MouseButton.RightButton else 1, 1)
+
+    def mouseReleaseEvent(self, e):
+        self.send(1, 3 if e.button() == Qt.MouseButton.RightButton else 1, 0)
+
+    def wheelEvent(self, e):
+        dy = e.angleDelta().y()
+        button = 4 if dy > 0 else 5
+        for _ in range(min(8, max(1, abs(dy) // 120))):
+            self.send(1, button, 1)
+            self.send(1, button, 0)
+
+    def event(self, e):
+        if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Tab:
+            self.keyPressEvent(e)
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        key = e.key()
+        K = Qt.Key
+        if key == K.Key_F10:
+            self.parentWidget().check.setFocus()
+            return
+        mods = e.modifiers()
+        if (
+            e.text()
+            and e.text().isprintable()
+            and not mods
+            & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
+        ):
+            for char in e.text():
+                self.send(3, ord(char))
+            return
+        codes = {
+            K.Key_Control: 0xFFE3,
+            K.Key_Alt: 0xFFE9,
+            K.Key_Tab: 0xFF09,
+            K.Key_Backspace: 0xFF08,
+            K.Key_Escape: 0xFF1B,
+            K.Key_Enter: 0xFF0D,
+            K.Key_Return: 0xFF0D,
+            K.Key_Delete: 0xFFFF,
+            K.Key_Home: 0xFF50,
+            K.Key_End: 0xFF57,
+            K.Key_Left: 0xFF51,
+            K.Key_Up: 0xFF52,
+            K.Key_Right: 0xFF53,
+            K.Key_Down: 0xFF54,
+            K.Key_PageUp: 0xFF55,
+            K.Key_PageDown: 0xFF56,
+            K.Key_F5: 0xFFC2,
+        }
+        code = codes.get(key, ord(chr(key).lower()) if 32 <= key <= 126 else 0)
+        if code:
+            self.down[key] = code
+            self.send(2, code, 1)
+
+    def keyReleaseEvent(self, e):
+        code = self.down.pop(e.key(), None)
+        if code:
+            self.send(2, code, 0)
+
+    def focusOutEvent(self, e):
+        for code in self.down.values():
+            self.send(2, code, 0)
+        self.down.clear()
+        super().focusOutEvent(e)
+
+
+class PrivatePane(QWidget):
+    def __init__(self, view):
+        from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+
+        super().__init__(view)
+        self.view = view
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("""
+          QWidget {background:#0d1320;color:#e5ecfa;font-size:14px;}
+          QPushButton {border-radius:8px;background:#233046;padding:10px 15px;}
+          QPushButton:hover,QPushButton:focus {background:#384a68;}
+          QPushButton#check {background:#b4d7ff;color:#081526;font-weight:600;}
+          QPushButton#check:focus {background:white;}
+        """)
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.info = QLabel("Private Brave  ·  Temporary downloads")
+        row.addWidget(self.info, 1)
+        discard = QPushButton("Discard & close")
+        self.check = QPushButton("Finish & check")
+        self.check.setObjectName("check")
+        discard.clicked.connect(lambda: self.finish(False))
+        self.check.clicked.connect(lambda: self.finish(True))
+        row.addWidget(discard)
+        row.addWidget(self.check)
+        layout.addLayout(row)
+        self.canvas = BrowserCanvas(self)
+        layout.addWidget(self.canvas, 1)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.draw)
+        self.hide()
+
+    def launch(self):
+        self.setGeometry(self.view.rect())
+        self.show()
+        self.raise_()
+        self.canvas.setFocus()
+        self.started = time.monotonic()
+        self.last = 0
+        self.check.setEnabled(False)
+        self.info.setText("Starting private Brave…")
+        self.timer.start(45)
+
+    def draw(self):
+        browser = self.view.console.browser
+        if not browser:
+            return
+        if browser.proc.poll() is not None:
+            self.finish(
+                False,
+                "Brave closed. Temporary downloads discarded. Check your Linux sandbox and Brave installation.",
+            )
+            return
+        if self.size() != self.view.size():
+            self.setGeometry(self.view.rect())
+        if time.monotonic() - self.last > 0.6:
+            self.last = time.monotonic()
+            try:
+                total = complete = 0
+                with os.scandir(browser.folder) as entries:
+                    for index, entry in enumerate(entries):
+                        if index >= 128:
+                            raise ValueError
+                        if entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                            if not entry.name.endswith(
+                                ".crdownload"
+                            ) and not entry.name.startswith("."):
+                                complete += 1
+                if (
+                    total > 3 << 30
+                    or shutil.disk_usage(browser.folder).free < 512 << 20
+                ):
+                    raise ValueError
+                self.info.setText(
+                    f"Private Brave   ·   {total/1048576:.1f} MiB   ·   {complete} complete   ·   F10 controls"
+                )
+                self.check.setEnabled(complete > 0)
+            except FileNotFoundError:
+                pass
+            except (ValueError, OSError):
+                self.finish(False, "Temporary download limit reached. Files discarded.")
+                return
+        self.canvas.raw = os.pread(browser.frame, devices.WEB_BYTES, 0)
+        self.canvas.update()
+
+    def finish(self, check, message=""):
+        self.timer.stop()
+        self.hide()
+        self.canvas.raw = None
+        self.view.setFocus()
+        try:
+            result = self.view.console.close_browser(check)
+            if result:
+                self.view.page().runJavaScript(
+                    "watchImport(" + json.dumps(result["id"]) + ")"
+                )
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            message = str(error)
+        if message:
+            self.view.page().runJavaScript("toast(" + json.dumps(message) + ")")
 
 
 def desktop_icon(app):
@@ -113,6 +340,7 @@ def run(server, console, url, fullscreen):
     view.resize(1280, 800)
     view.showFullScreen() if fullscreen else view.show()
     player = Player(view)
+    view.private = PrivatePane(view)
     view.load(QUrl(url))
     previously_active = False
     current_mode = console.window_mode
@@ -140,6 +368,10 @@ def run(server, console, url, fullscreen):
         nonlocal previously_active, current_mode
         if not thread.is_alive() or console.updates.restart or console.uninstall_mode:
             app.quit()
+            return
+        if console.browser:
+            if not view.private.isVisible():
+                view.private.launch()
             return
         if current_mode != console.window_mode:
             current_mode = console.window_mode
@@ -175,6 +407,8 @@ def run(server, console, url, fullscreen):
     timer.start(250)
     signal.signal(signal.SIGINT, lambda *_: view.close())
     app.exec()
+    if console.browser:
+        console.close_browser(False)
     server.shutdown()
     server.server_close()
     if console.uninstall_mode:
@@ -364,7 +598,7 @@ class Player(QWidget):
 
     def tick(self):
         c = self.console
-        if c.hosted:
+        if c.hosted or c.browser:
             self.timer.setInterval(120)
             return
         current = c.surface

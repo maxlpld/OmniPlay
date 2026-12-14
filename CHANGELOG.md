@@ -1,3 +1,12 @@
+## Linux 0.9.0
+
+Run the one-command installer once for YARA, file identification, the virtual display and Brave. Your existing games and saves remain in place.
+
+- Open **Settings → Security & Brave** or **+ → Open private Brave** for an experimental temporary browser. Choose **Finish & check** and select a completed download. Closing the session discards other downloads.
+- Browser and direct downloads now require complete local checks. ClamAV signatures, bundled YARA rules, file type and archive checks can all block import. A clean result cannot guarantee safety. Network downloads above 1800 MiB or with additional archive files are blocked.
+- Choose **Check files** on a game to rescan it. OMNIS checks stored hashes where available. Modified copies must be checked before playing. Choose **Retry cover** for a missed lookup.
+- Improved standalone window detection and reduced Flatpak permissions. Some games and desktop environments still need separate windows. Back up saves before testing unfamiliar software.
+
 ## Linux 0.8.0
 
 Run the one-command installer again for Bubblewrap, ClamAV, signature updates and libarchive. This keeps the current library and saves.

@@ -1,3 +1,9 @@
+# Linux 0.9.0
+
+Run `python3 tests/private_brave.py` on a Linux x86-64 host with the current installer dependencies and working user and network namespaces. This launches the signed Brave binary with a generated offline page, checks the virtual display pixels, clicks the page, verifies the downloaded bytes and tests the YARA executable rule. The test allows no browser egress. The signing key and browser package are fetched when system Brave is absent.
+
+The unit suite also checks incomplete scan handling, quarantine, changed files, private destinations, DNS results containing private addresses and the absence of a fallback when network isolation is unavailable. Test HTTPS browsing, controller input and desktop integration separately on the target machine.
+
 # Linux 0.8.0
 
 Run `python3 -m unittest discover -s tests` on Linux x86-64 with Python 3.11+, Bubblewrap and libarchive. Check for skipped tests on restricted systems. The safety tests exercise archive traversal, links, additional files, missing signatures, changed originals, tampered copies, decision token reuse, linked tracks and sandbox access. They use temporary fixtures.
