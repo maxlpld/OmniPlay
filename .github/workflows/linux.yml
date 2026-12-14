@@ -18,6 +18,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap podman crun uidmap xvfb x11-xkb-utils libxtst6 libarchive-tools libgtk-3-0t64 libasound2t64 libnss3 libgbm1 gpgv yara file
+          sudo apt-get install -y strace
           podman --version
           python3 tests/private_brave.py
       - name: Check for Ubuntu sandbox denials
