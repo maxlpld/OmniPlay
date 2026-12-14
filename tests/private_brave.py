@@ -42,8 +42,8 @@ def smoke(root):
     script = root / "fixture.py"
     script.write_text(
         original.replace("https://search.brave.com/", page).replace('"/opt/brave.com/brave/brave",',
-            '"/usr/bin/strace", "-f", "-e", "trace=%process,unshare,prctl,chroot,capset,setns,openat,write", "-e", "status=failed", "/opt/brave.com/brave/brave",').replace(
-            '"--no-first-run",', '"--no-first-run", "--enable-logging=stderr", "--v=1",'
+            '"/usr/bin/strace", "-f", "-e", "trace=%process,unshare,prctl,chroot,capset,setns", "-e", "status=failed", "/opt/brave.com/brave/brave",').replace(
+            '"--no-first-run",', '"--no-first-run", "--enable-logging=stderr",'
         )
     )
     incoming = root / "empty"
