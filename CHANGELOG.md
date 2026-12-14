@@ -1,3 +1,11 @@
+## Linux 0.10.0
+
+- Pick a player before launch when several people share the console. Player 1 keeps existing progress. Choose a name and a built-in portrait or local picture.
+- Open **Settings → Storage** to see drive capacity, game sizes and per-title save data. Remove a stored game for everyone while keeping progress, or confirm deletion of its dedicated saves. Reimport the identical file to recover retained progress.
+- **Settings → Steam** connects to the local Steam client. Sync installed games directly or optionally include owned games with a Steam Web API key. Steam handles launching, installation, removal and cloud saves.
+
+Use **Update & restart** from 0.9.0. Back up your OMNIS folder before upgrading. Existing standalone emulator data stays in place. Custom emulators can have their own save behavior.
+
 ## Linux 0.9.0
 
 Run the one-command installer once for YARA, file identification, the virtual display and Brave. Your existing games and saves remain in place.

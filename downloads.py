@@ -536,6 +536,11 @@ def cover_names(game):
 def cover_urls(game):
     from urllib.parse import quote
 
+    if game["system"] == "steam" and re.fullmatch(r"steam-[1-9][0-9]{0,9}", game["id"]):
+        yield "https://cdn.cloudflare.steamstatic.com/steam/apps/" + game["id"][
+            6:
+        ] + "/library_600x900.jpg"
+        return
     if game["system"] in ("gc", "wii"):
         try:
             with Path(game["path"]).open("rb") as stream:
@@ -577,7 +582,9 @@ def fetch_cover(game):
                 data = response.read(5 * 1024**2 + 1)
         except (OSError, http.client.HTTPException):
             continue
-        if len(data) > 5 * 1024**2 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        if len(data) > 5 * 1024**2 or not data.startswith(
+            b"\xff\xd8\xff" if game["system"] == "steam" else b"\x89PNG\r\n\x1a\n"
+        ):
             continue
         return data
     return None

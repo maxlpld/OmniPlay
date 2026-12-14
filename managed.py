@@ -47,21 +47,44 @@ def locate(system, root=None):
                 return [exe, str(f)]
 
 
-def folder(root, g):
+def folder(root, g, player="owner"):
+    import re
+
     original = g.get("source", g["path"])
-    key = hashlib.sha256((g["system"] + "\0" + original).encode()).hexdigest()[:24]
-    return root / "sessions" / key
+    key = (
+        g.get("save_key")
+        or hashlib.sha256((g["system"] + "\0" + original).encode()).hexdigest()[:24]
+    )
+    if not re.fullmatch("[0-9a-f]{24}", key) or (
+        player != "owner" and not re.fullmatch("[0-9a-f]{32}", player)
+    ):
+        raise ValueError("Invalid save location.")
+    base = root if player == "owner" else root / "players" / player
+    path = base / "sessions" / key
+    if path.resolve() != path.absolute():
+        raise ValueError("Invalid save directory.")
+    return path
 
 
-def checkpoint(root, g):
-    p = folder(root, g) / "states" / (Path(g["path"]).stem + ".state.auto")
+def checkpoint(root, g, player="owner"):
+    p = folder(root, g, player) / "states" / (Path(g["path"]).stem + ".state.auto")
     try:
         return p.stat().st_mtime_ns if p.stat().st_size else 0
     except OSError:
         return 0
 
 
-def plan(root, g, profile, cold=False, fullscreen=True, *, prefs=None, embedded=False):
+def plan(
+    root,
+    g,
+    profile,
+    cold=False,
+    fullscreen=True,
+    *,
+    prefs=None,
+    embedded=False,
+    player="owner",
+):
     prefs = preferences(prefs)
     exe, core = locate(g["system"], root) or (None, None)
     if not core:
@@ -70,13 +93,13 @@ def plan(root, g, profile, cold=False, fullscreen=True, *, prefs=None, embedded=
         raise ValueError(
             "Restore the original core " + g["core"] + " to protect your saves."
         )
-    base = folder(root, g)
+    base = folder(root, g, player)
     if any(c in str(base) for c in '"\n\r|'):
         raise ValueError("Unsupported configuration path.")
     for d in ["states", "saves"]:
         (base / d).mkdir(parents=True, exist_ok=True)
     state = base / "states" / (Path(g["path"]).stem + ".state.auto")
-    if checkpoint(root, g):
+    if checkpoint(root, g, player):
         tmp = base / "previous.tmp"
         shutil.copyfile(state, tmp)
         tmp.replace(base / "previous.auto")
@@ -224,7 +247,6 @@ def plan(root, g, profile, cold=False, fullscreen=True, *, prefs=None, embedded=
         core,
         g["path"],
     ]
-
 
 
 SOFTWARE = {

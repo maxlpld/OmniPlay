@@ -1,3 +1,7 @@
+# Linux 0.10.0
+
+Run the standard suite, then run `python3 tests/real_engine.py` with RetroArch and mGBA for two-player isolation, switching, resume and independent writes. Run `python3 tests/players_ui.py` with Playwright and Chromium for the handheld picker, storage and Steam settings. Storage and Steam tests use temporary libraries and mocked client dispatch. To test a live account, sign in with Steam, refresh, open an installed title and check that Steam owns the running game. Confirm other players use separate emulated saves after an upgrade.
+
 # Linux 0.9.0
 
 Run `python3 tests/private_brave.py` on a Linux x86-64 host with the current installer dependencies and working user and network namespaces. This launches the signed Brave binary with a generated offline page, checks the virtual display pixels, clicks the page, verifies the downloaded bytes and tests the YARA executable rule. The test allows no browser egress. The signing key and browser package are fetched when system Brave is absent.

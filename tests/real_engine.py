@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as work:
 
     def headless(root, g, *args, **kw):
         cmd = plan(root, g, *args, **kw)
-        config = shutil.copy(cfg, folder(root, g))
+        config = shutil.copy(cfg, folder(root, g, kw.get("player", "owner")))
         return [cmd[0], "-c", str(config), "--max-frames=120", *cmd[1:]]
 
     with patch("managed.plan", headless):
@@ -55,3 +55,17 @@ with tempfile.TemporaryDirectory() as work:
                     in log.split("Auto-loading save state")[1].splitlines()[0]
                 ), log
             print("PASS", i, "resumed" if prior else "fresh", "and saved")
+
+        second = c.edit_player({"name": "Guest", "avatar": "forest"})["id"]
+        game = games[0]
+        for player, resume in ((second, False), ("owner", True), (second, True)):
+            other = "owner" if player == second else second
+            before = checkpoint(lib.path, game, other)
+            assert bool(checkpoint(lib.path, game, player)) == resume
+            c.play(game["id"], player=player)
+            c.proc.wait(timeout=12)
+            c.reap()
+            assert c.last_exit["saved"], c.log("game")
+            assert ("Auto-loading save state" in c.log("game")) == resume
+            assert checkpoint(lib.path, game, other) == before
+            print("PASS independent profile", player, "resume", resume)

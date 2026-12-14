@@ -16,6 +16,30 @@ The installer downloads and verifies the release in a temporary directory, insta
 
 **Upgrading to 0.9.0** Run the command above once, even if you updated inside OMNIS. It installs Bubblewrap, ClamAV, FreshClam, libarchive, YARA, file, Podman, crun, uidmap and the virtual display. Allow time for the first antivirus signature update. Skip imports until all checks are available.
 
+## Players and shared games
+
+Select your portrait or open **Settings → Players**. Choose a name and one of six portraits or a photo from your device. Edit a player to rename them or switch the active player. One player launches immediately. With two or more, choose who is playing each time you launch a game.
+
+![Player selection before launching Beacon](docs/players.png)
+
+Everyone shares the library and favorites. Each player gets their own play history for emulated titles, managed saves, resume points and recovery copies. Player 1 keeps the original session paths. New standalone sessions use separate home and configuration directories by player and game. Existing Player 1 standalone data stays in its original location. Standalone engines may require setup of firmware or preferences for a new player or title. Custom engines can ignore these directories. Profiles are for save separation and provide no login or access control.
+
+## Storage
+
+**Settings → Storage** shows free space on the OMNIS drive and lists games largest first. Game sizes are file sizes or Steam's reported installation sizes. Save data includes dedicated configuration and caches. Shared legacy data and externally managed saves are excluded. Linked and Steam games can live on different drives.
+
+- **Remove game · keep saves** removes the OMNIS copy for everyone. Reimport the same game with matching console, format and SHA-256 to reconnect saves, even from a new path or archive. You can delete retained data later under **Kept saves**.
+- **Remove game and all players’ saves** deletes the stored game and the dedicated data of every player after confirmation. Shared legacy emulator files are preserved to protect other games.
+- **Remove listing** leaves externally linked files in place. For Steam installations, confirm removal in Steam and refresh storage afterwards.
+
+## Steam
+
+Sign in using the Linux Steam client, then choose **Settings → Steam → Connect Steam**. OMNIS reads the most recent local account and installed manifests, including additional libraries. It supports native Steam, Flatpak and Snap. The Steam console filter appears when games are found. Use Refresh after installing or uninstalling a game. No Steam password is needed in OMNIS.
+
+For optional access to owned titles that are not installed, supply your own [Steam Web API key](https://steamcommunity.com/dev/apikey) for one sync. OMNIS requests [GetOwnedGames](https://partner.steamgames.com/doc/webapi/IPlayerService#GetOwnedGames) over HTTPS. Game details must be visible to the requesting account. The key is not stored. The list is cached until resynced or disconnected. Covers use Steam's local cache or Steam's CDN. Disconnecting leaves Steam files and saves alone.
+
+Steam launches, installs and removes titles through its own client, outside the emulator sandbox. The picker does not change Steam accounts or isolate Steam saves. Switch accounts in Steam for separate cloud saves. OMNIS cannot guarantee Steam Play compatibility or control those games through its emulator pause menu.
+
 ## Wii Remotes
 
 Open **Settings → Controllers → Wii Remotes** and choose the player count. OMNIS configures Dolphin for real remotes and continuous scanning on the next Wii launch. Turn on Linux Bluetooth, start a game, and press the red SYNC button on the remote. With a USB DolphinBar, select mode 4 and sync the remote to the bar. Use an infrared bar above or below the screen for pointer games and match its position in Settings. Nunchuk, Classic Controller and MotionPlus connect to the real remote directly. The Balance Board has its own toggle and SYNC button. Adapter and accessory support can vary. The in-app guide covers both connection methods.
@@ -137,7 +161,7 @@ ClamAV checks local signatures, YARA runs a small set of bundled rules for commo
 - **Import file** and folder scans copy supported single-file games into `~/.local/share/omniplay/games/`. For a previous import, close the game and use **Library → game → Copy to OMNIS**. OMNIS reads back the copy, compares SHA-256 hashes and switches the existing entry to the stored file. The game keeps its library ID, play history and original RetroArch session directory. A failed copy leaves the entry linked.
 - **Stored in OMNIS** means you can delete the original single game file. Keep any unrelated save files or accessories. **Linked** means the original path is required. Playlists, split images and games that rely on folders should stay together. The uninstall option **Remove all OMNIS data** includes stored copies.
 
-- Place files in ~/Games/OmniPlay for scanning at console startup or choose Import → Scan inbox. Other folders and removable drives can be scanned too. Maintain stable mount paths. Removing an entry keeps the original game and saves, and skips its path on future scans. Reimport the file explicitly to undo that choice.
+- Place files in ~/Games/OmniPlay for scanning at console startup or choose Import → Scan inbox. Other folders and removable drives can be scanned too. Maintain stable mount paths. Removal skips the original path on future scans. Reimport the file explicitly to undo that choice.
 - Use subfolders named ps1, ps2, gc, wii, xbox, x360, switch or switch2 for ambiguous formats. The scanner checks known extensions, selected disc headers, directory layouts and folder names. Automatic classification is a hint, not integrity or compatibility verification. An individual ambiguous file requires a console selection. Folder scans offer Review. Scans stop at 10,000 files. Split larger collections. Keep CUE/BIN and GDI tracks together.
 - To use local artwork, put a same-stem JPG, PNG or WebP up to 5 MiB next to the game. Restart after changing artwork.
 - Direct download accepts a public HTTPS link ending in a supported game or archive extension. Use only trusted games you have permission to download. Paste a publisher SHA-256 if available. The file stays in temporary storage until checks pass. Interrupted downloads cannot resume.
@@ -166,7 +190,7 @@ Managed mode is selected for new games when a matching native core exists and th
 
 Managed sessions request a save RAM flush every ten seconds and an automatic state on normal exit. Sharp fit, integer scaling and smooth filtering are available under Settings. Choose integer for crisp pixel grids, sharp fit to fill more of the screen and smooth fit for softer edges. Standalone engines own their resolution, frame pacing, input, pause and save options.
 
-The library, logs and managed sessions live under ~/.local/share/omniplay. Back up the entire directory while games are closed. Sessions are keyed by absolute game path and system. Moving a ROM or changing a mount path changes its save location. The previous checkpoint is copied before a managed launch. Recover previous session restores that copy and retains the displaced state as before-restore.auto. Start fresh skips loading for one launch. Neither action deletes normal save files, but older states may carry older in-game memory. Core updates, overrides, unsupported serialization and hardcore modes can invalidate states. Keep normal in-game saves. Force stop, crashes and power loss can discard progress. Only one emulator session runs at once.
+The library, logs and managed sessions live under ~/.local/share/omniplay. Back up the entire directory while games are closed. Legacy and linked games use the original path and system for their session key. New copies use stable session IDs. The previous checkpoint is copied before a managed launch. Recover previous session restores that copy and retains the displaced state as before-restore.auto. Start fresh skips loading for one launch. Neither action deletes normal save files, but older states may carry older in-game memory. Core updates, overrides, unsupported serialization and hardcore modes can invalidate states. Keep normal in-game saves. Force stop, crashes and power loss can discard progress. Only one emulator session runs at once.
 
 ## Dock and controllers
 

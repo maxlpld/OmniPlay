@@ -23,7 +23,7 @@ VERSION = (ROOT / "VERSION").read_text().strip()
 from updates import Updates
 from provision import Provision
 from devices import bluetooth, browse, confined_player, PrivateBrowser, spawn_session
-import managed, downloads
+import managed, downloads, engines
 import platforms as play_settings
 from platforms import companions, game_files
 
@@ -127,6 +127,15 @@ class Library:
                 g["name"] = downloads.game_title(g["path"]).replace("_", " ")
         self.db.setdefault("review", [])
         self.db.setdefault("ignored", [])
+        if "players" not in self.db:
+            self.db["players"] = [
+                {"id": "owner", "name": "Player 1", "avatar": "ocean"}
+            ]
+            for game in self.db["games"]:
+                if game.get("last_played") or game.get("runner") == "standalone":
+                    game["legacy"] = True
+        self.db.setdefault("player", "owner")
+        self.db.setdefault("retained", {})
 
     def save(self):
         tmp = self.file.with_suffix(".tmp")
@@ -288,6 +297,11 @@ class Console:
         self.browser = None
         self.managed = False
         self.before = 0
+        self.launch_player = None
+        self.steam_games = {}
+        self.steam_account = None
+        if lib.db.get("steam"):
+            self.sync_steam()
         self.inbox = Path.home() / "Games" / "OmniPlay"
         self.inbox.mkdir(parents=True, exist_ok=True)
 
@@ -535,9 +549,24 @@ class Console:
             if system not in candidates(candidate):
                 raise ValueError("Unsupported console for this game.")
             checksum = None
+            saved = None
             if copy:
                 self.job["message"] = "Verifying game…"
                 checksum = digest(candidate)
+                if not store:
+                    saved = self.lib.db["retained"].get(system + ":" + checksum)
+                    if saved:
+                        filename = saved["filename"]
+                        if (
+                            not downloads.valid_name(filename)
+                            or Path(filename).name != filename
+                            or Path(filename).suffix.lower() != candidate.suffix.lower()
+                        ):
+                            raise ValueError(
+                                "Restore this game using its original file format."
+                            )
+                        if filename != candidate.name:
+                            candidate = candidate.rename(folder / filename)
                 final = base / ("game-" + uuid.uuid4().hex)
                 sync_folder(folder)
                 folder.rename(final)
@@ -566,6 +595,11 @@ class Console:
                             source_stat=list(snapshot[2:4]),
                             sha256=checksum,
                         )
+                        if saved:
+                            game.update(saved["metadata"])
+                            del self.lib.db["retained"][system + ":" + checksum]
+                        elif not store:
+                            game["save_key"] = game["id"][:24]
                     else:
                         game["linked_files"] = {
                             str(p): list(m) for p, m in zip(parts, marks)
@@ -583,6 +617,8 @@ class Console:
                     ]
                     self.lib.save()
                 except Exception:
+                    if saved:
+                        self.lib.db["retained"][system + ":" + checksum] = saved
                     if new:
                         self.lib.db["games"].remove(game)
                         self.lib.index.pop((str(candidate), system), None)
@@ -611,6 +647,321 @@ class Console:
                     self.erase(source, snapshot, game, checksum)
             return game, new
 
+    @property
+    def player(self):
+        return self.lib.db["player"]
+
+    def validate_player(self, player):
+        for entry in self.lib.db["players"]:
+            if entry["id"] == player:
+                return entry
+        raise ValueError("Choose a player before starting.")
+
+    def progress(self, g, player=None):
+        player = player or self.player
+        if player == "owner":
+            return g
+        return g.setdefault("progress", {}).setdefault(
+            player, dict(seconds=0, last_played=0)
+        )
+
+    def edit_player(self, data):
+        if self.blocked():
+            raise ValueError("Finish the current session first.")
+        players = self.lib.db["players"]
+        if data.get("select"):
+            self.validate_player(data["select"])
+            self.lib.db["player"] = data["select"]
+            self.lib.save()
+            return {}
+        name = data["name"].strip()
+        if not 1 <= len(name) <= 24 or not name.isprintable():
+            raise ValueError("Choose a name of 1–24 characters.")
+        if any(
+            u["name"].casefold() == name.casefold() and u["id"] != data.get("id")
+            for u in players
+        ):
+            raise ValueError("That name is already in use.")
+        if data.get("id"):
+            entry = self.validate_player(data["id"])
+        else:
+            if len(players) >= 12:
+                raise ValueError("This console already has 12 players.")
+            entry = {"id": uuid.uuid4().hex}
+        avatar = data["avatar"]
+        if data.get("picture"):
+            image = Path(data["picture"]).expanduser().absolute()
+            if identity(image)[2] > 5 << 20:
+                raise ValueError("Choose a picture under 5 MiB.")
+            with image.open("rb") as stream:
+                raw = stream.read((5 << 20) + 1)
+            if not (
+                raw.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+                or (raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")
+            ):
+                raise ValueError("Choose a PNG, JPEG or WebP picture.")
+            downloads.save_cover(self.lib.path / "avatars" / entry["id"], raw)
+            avatar = "photo"
+        elif avatar not in (
+            "ocean",
+            "ember",
+            "forest",
+            "lilac",
+            "ice",
+            "rose",
+        ) and not (avatar == "photo" and entry.get("avatar") == "photo"):
+            raise ValueError("Choose a picture.")
+        entry.update(name=name, avatar=avatar)
+        if not data.get("id"):
+            players.append(entry)
+        self.lib.save()
+        return entry
+
+    def game_size(self, g):
+        try:
+            return sum(f.stat().st_size for f in game_files(Path(g["path"])))
+        except (OSError, ValueError):
+            return None
+
+    def save_dirs(self, g):
+        return [
+            managed.folder(self.lib.path, g, u["id"]) for u in self.lib.db["players"]
+        ]
+
+    def save_bytes(self, g):
+        size = 0
+        for folder in self.save_dirs(g):
+            for base, _, names in os.walk(folder):
+                for name in names:
+                    with contextlib.suppress(OSError):
+                        size += (Path(base) / name).lstat().st_size
+        return size
+
+    def retained_game(self, token):
+        item = self.lib.db["retained"][token]
+        return dict(item["metadata"], path=item["filename"], system=token.split(":")[0])
+
+    def forget_saves(self, token):
+        db = self.lib.db
+        if self.blocked() or self.uninstall_mode or token not in db["retained"]:
+            raise ValueError("Saves unavailable or in use.")
+        game = self.retained_game(token)
+        paths = self.save_dirs(game)
+        if any(managed.folder(self.lib.path, g) == paths[0] for g in db["games"]):
+            raise ValueError("These saves are still in use.")
+        old = db["retained"].pop(token)
+        moved = []
+        try:
+            for path in paths:
+                if path.exists():
+                    if path.is_mount():
+                        raise ValueError("Unexpected mounted save folder.")
+                    dst = self.lib.path / (".removing-" + uuid.uuid4().hex)
+                    path.rename(dst)
+                    moved.append((path, dst))
+            self.lib.save()
+        except Exception:
+            db["retained"][token] = old
+            for path, dst in reversed(moved):
+                dst.rename(path)
+            raise
+        for _, dst in moved:
+            shutil.rmtree(dst)
+
+    def storage(self):
+        usage = shutil.disk_usage(self.lib.path)
+        rows = []
+        for g in self.lib.db["games"]:
+            rows.append(
+                dict(id=g["id"], size=self.game_size(g), saves=self.save_bytes(g))
+            )
+        return dict(
+            total=usage.total,
+            free=usage.free,
+            rows=rows,
+            retained=[
+                dict(
+                    token=k,
+                    name=v["filename"],
+                    size=self.save_bytes(self.retained_game(k)),
+                )
+                for k, v in self.lib.db["retained"].items()
+            ],
+        )
+
+    def remove_game(self, g, mode):
+        """Only delete registered OMNIS directories, after explicit confirmation."""
+        lib = self.lib
+        if (
+            self.active
+            or self.browser
+            or self.job.get("running")
+            or self.uninstall_mode
+        ):
+            raise ValueError("Finish the current session first.")
+        if mode not in ("unlink", "keep", "all"):
+            raise ValueError("Choose how to remove the game.")
+        owned = bool(g.get("source"))
+        if owned != (mode != "unlink"):
+            raise ValueError(
+                "Only OMNIS copies can be deleted. Linked files stay on disk."
+            )
+        import copy
+
+        db = lib.db
+        before = copy.deepcopy(db)
+        moving = []
+        p = Path(g["path"])
+        if owned:
+            folder = p.parent
+            if (
+                folder.parent != lib.path / "games"
+                or not re.fullmatch("game-[0-9a-f]{32}", folder.name)
+                or folder.resolve() != folder
+                or folder.is_mount()
+                or p.is_symlink()
+                or any(
+                    other is not g and Path(other["path"]).is_relative_to(folder)
+                    for other in db["games"]
+                )
+            ):
+                raise ValueError("Unexpected game location. Nothing deleted.")
+            key = managed.folder(lib.path, g).name
+            if any(
+                other is not g and managed.folder(lib.path, other).name == key
+                for other in db["games"]
+            ):
+                raise ValueError("This game shares a save folder. Nothing deleted.")
+            if folder.exists():
+                moving.append(folder)
+            if mode == "all":
+                moving.extend(d for d in self.save_dirs(g) if d.exists())
+            elif not g.get("sha256"):
+                raise ValueError("Choose Check files before removing this game.")
+        moved = []
+        try:
+            if owned and mode == "keep":
+                token = g["system"] + ":" + g["sha256"]
+                if token in db["retained"]:
+                    raise ValueError("A copy of this game's saves is already retained.")
+                meta = {
+                    k: g[k]
+                    for k in (
+                        "runner",
+                        "core",
+                        "legacy",
+                        "seconds",
+                        "last_played",
+                        "progress",
+                        "favorite",
+                    )
+                    if k in g
+                }
+                meta["save_key"] = key
+                db["retained"][token] = dict(filename=p.name, metadata=meta)
+                for ext in (".sav", ".srm", ".dsv"):
+                    side = p.with_suffix(ext)
+                    if side.is_file() and not side.is_symlink():
+                        dest = managed.folder(lib.path, g) / "originals" / side.name
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        if dest.parent.resolve() != dest.parent:
+                            raise ValueError(
+                                "A previous save backup exists. Nothing deleted."
+                            )
+                        if dest.exists():
+                            dest = dest.with_name(uuid.uuid4().hex + ext)
+                        side.rename(dest)
+                        moved.append((side, dest))
+            for path in moving:
+                if path.is_mount() or path.resolve() != path:
+                    raise ValueError("Unsafe storage location.")
+                trash = lib.path / (".removing-" + uuid.uuid4().hex)
+                path.rename(trash)
+                moved.append((path, trash))
+            db["games"].remove(g)
+            db["ignored"].extend([g["path"]] + ([g["source"]] if owned else []))
+            lib.save()
+        except Exception:
+            for src, dst in reversed(moved):
+                dst.rename(src)
+            db.clear()
+            db.update(before)
+            lib.index = {
+                (v, g["system"]): g
+                for g in db["games"]
+                for v in (g["path"], g.get("source"))
+                if v
+            }
+            raise
+        lib.index = {k: v for k, v in lib.index.items() if v is not g}
+        self.cover_jobs.pop(g["id"], None)
+        for src, trash in moved:
+            if src in moving:
+                shutil.rmtree(trash)
+        for ext in (".png", ".custom"):
+            (lib.path / "covers" / (g["id"] + ext)).unlink(missing_ok=True)
+
+    def sync_steam(self):
+        root, account = engines.steam_client()
+        self.steam_games = {}
+        self.steam_account = None
+        db = self.lib.db
+        if not account or account["id"] != db.get("steam"):
+            return
+        self.steam_account = account
+        self.steam_root = root
+        games = {k: dict(v) for k, v in db.get("steam_owned", {}).items()}
+        for aid, entry in engines.steam_installs(root).items():
+            games.setdefault(aid, {"seconds": 0}).update(entry)
+        for aid, item in games.items():
+            gid = "steam-" + aid
+            self.steam_games[gid] = dict(
+                item,
+                id=gid,
+                system="steam",
+                route="steam",
+                path="",
+                favorite=aid in db.get("steam_favorites", []),
+            )
+
+    def steam_connect(self, d):
+        root, account = engines.steam_client()
+        if not account:
+            raise ValueError("Open Steam, sign in and try again.")
+        uid = account["id"]
+        owned = engines.steam_owned(uid, d["key"]) if d.get("key") else None
+        with self.lock:
+            if self.active or self.browser or self.job.get("running"):
+                raise ValueError("Finish the current session first.")
+            if engines.steam_client()[1] != account:
+                raise ValueError("Steam account changed. Try again.")
+            db = self.lib.db
+            if db.get("steam") != uid:
+                db.pop("steam_owned", None)
+                db.pop("steam_favorites", None)
+            if owned is not None:
+                db["steam_owned"] = owned
+            db["steam"] = uid
+            self.sync_steam()
+            self.lib.save()
+            return dict(count=len(self.steam_games))
+
+    def steam_action(self, gid, action, player=None):
+        game = self.steam_games.get(gid)
+        root, account = engines.steam_client()
+        if not game or not account or account["id"] != self.lib.db.get("steam"):
+            raise ValueError("Reconnect your Steam account in Settings.")
+        if action == "play":
+            action = "run" if game["installed"] else "install"
+        elif action != "uninstall" or not game["installed"]:
+            raise ValueError("Refresh Steam in Settings.")
+        engines.steam_open(account["client"], gid[6:], action)
+        if player:
+            self.lib.db["player"] = player
+            game["last_played"] = time.time()
+            self.lib.save()
+        return dict(steam=action)
+
     def open_browser(self):
         with self.lock:
             if not self.native_ui or self.blocked() or self.uninstall_mode:
@@ -629,7 +980,9 @@ class Console:
             if check:
                 if status:
                     browser.temp.cleanup()
-                    raise ValueError("Browser stopped unexpectedly. Download discarded.")
+                    raise ValueError(
+                        "Browser stopped unexpectedly. Download discarded."
+                    )
                 try:
                     return self.start_import("brave", {}, browser.temp)
                 except Exception:
@@ -796,6 +1149,8 @@ class Console:
             (".jpg", "image/jpeg"),
             (".webp", "image/webp"),
         ):
+            if game["system"] == "steam":
+                break
             cover = Path(game["path"]).with_suffix(ext)
             if (
                 cover.is_file()
@@ -805,8 +1160,16 @@ class Console:
                 return 200, cover.read_bytes(), mime
         cache = self.lib.path / "covers" / (game["id"] + ".png")
         if cache.is_file():
-            return 200, cache.read_bytes(), "image/png"
-        if game["system"] not in downloads.BOXART_SYSTEMS:
+            return (
+                200,
+                cache.read_bytes(),
+                "image/jpeg" if game["system"] == "steam" else "image/png",
+            )
+        if game["system"] == "steam":
+            image = engines.steam_art(self.steam_root, game["id"][6:])
+            if image and image.startswith(b"\xff\xd8"):
+                return 200, image, "image/jpeg"
+        if game["system"] not in downloads.BOXART_SYSTEMS and game["system"] != "steam":
             return 204, b"", "application/octet-stream"
         gid = game["id"]
         if self.uninstall_mode or self.cover_jobs.get(gid) == "done":
@@ -904,19 +1267,23 @@ class Console:
                 self.layout_patch = None
             g = self.lib.game(self.active)
             if g:
-                g["seconds"] += max(0, int(time.time() - self.started))
+                self.progress(g, self.launch_player)["seconds"] += max(
+                    0, int(time.time() - self.started)
+                )
                 self.lib.save()
             self.last_exit = {
                 "id": self.active,
                 "code": self.proc.returncode,
                 "saved": (
-                    managed.checkpoint(self.lib.path, g) > self.before
+                    managed.checkpoint(self.lib.path, g, self.launch_player)
+                    > self.before
                     if self.managed and g
                     else None
                 ),
             }
             self.proc = None
             self.active = None
+            self.launch_player = None
             self.surface = None
 
     def status(self):
@@ -966,21 +1333,28 @@ class Console:
             route = self.route(g, available, ds_standalone)
             games.append(
                 dict(
-                    g,
+                    {**g, **self.progress(g)},
+                    size=self.game_size(g),
                     copyable=can_copy(g["path"]),
                     missing_copy=bool(
                         g.get("source") and not Path(g["path"]).is_file()
                     ),
                     route=route,
                     backup=route == "managed"
-                    and (managed.folder(self.lib.path, g) / "previous.auto").is_file(),
+                    and (
+                        managed.folder(self.lib.path, g, self.player) / "previous.auto"
+                    ).is_file(),
                     resume=route == "managed"
-                    and bool(managed.checkpoint(self.lib.path, g)),
+                    and bool(managed.checkpoint(self.lib.path, g, self.player)),
                 )
             )
         return {
             **self.status(),
-            "games": games,
+            "games": games + list(self.steam_games.values()),
+            "players": self.lib.db["players"],
+            "player": self.player,
+            "steam": self.steam_account,
+            "steam_linked": bool(self.lib.db.get("steam")),
             "review": self.lib.db["review"],
             "inbox": str(self.inbox),
             "job": dict(self.job),
@@ -996,7 +1370,10 @@ class Console:
             "active": self.active,
             "last_exit": self.last_exit,
             "version": VERSION,
-            "systems": {k: v[0] for k, v in SYSTEMS.items()},
+            "systems": {
+                **{k: v[0] for k, v in SYSTEMS.items()},
+                **({"steam": "Steam"} if self.steam_games else {}),
+            },
             "install": self.install_state(),
         }
 
@@ -1028,7 +1405,7 @@ class Console:
             if k not in ("xone", "series", "ps5", "switch2", "vita")
         ]
 
-    def play(self, gid, cold=False):
+    def play(self, gid, cold=False, player=None):
         self.reap()
         if self.job.get("running") or self.browser:
             raise ValueError("Wait for the import to finish.")
@@ -1036,10 +1413,21 @@ class Console:
             raise ValueError(
                 "A game is already running. Save and exit it before launching another."
             )
+        if not player and len(self.lib.db["players"]) == 1:
+            player = self.player
+        self.validate_player(player)
+        if gid in self.steam_games:
+            return self.steam_action(gid, "play", player)
         g = self.lib.game(gid)
         if not g:
             raise ValueError("Game not found.")
         key = SYSTEMS[g["system"]][1]
+        isolated = player != "owner" or not g.get("legacy")
+        profile_root = (
+            managed.folder(self.lib.path, g, player) / "standalone"
+            if isolated
+            else self.lib.path
+        )
         p = Path(g["path"])
         if not p.is_file():
             raise ValueError("Game missing. Reconnect its storage.")
@@ -1095,7 +1483,7 @@ class Console:
                 raise ValueError(
                     "Run the latest one-command installer to enable in-window playback, or turn it off in Settings → Gameplay."
                 )
-            self.before = managed.checkpoint(self.lib.path, g)
+            self.before = managed.checkpoint(self.lib.path, g, player)
             cmd = managed.plan(
                 self.lib.path,
                 g,
@@ -1104,6 +1492,7 @@ class Console:
                 fullscreen=not (embed or host) and self.window_mode == "console",
                 prefs=prefs,
                 embedded=embed,
+                player=player,
             )
             core_file = Path(cmd[-2]).name
             if embed:
@@ -1126,8 +1515,9 @@ class Console:
                 g["path"],
                 self.lib.db["overrides"],
                 flatpaks(),
-                self.lib.path,
+                profile_root,
                 self.private_apps(),
+                isolated=isolated,
             )
         if self.window_mode == "desktop" or host:
             game_args = ENGINES[key][3] if not self.managed else []
@@ -1177,10 +1567,10 @@ class Console:
             cmd, patch, rectangles, self.play_hint = play_settings.prepare(
                 key,
                 cmd,
-                mode,
+                "private" if mode == "flatpak" and isolated else mode,
                 options,
                 self.displays,
-                self.lib.path,
+                profile_root,
                 self.window_mode == "console" and not host,
             )
             if rectangles and mode == "native":
@@ -1212,12 +1602,16 @@ class Console:
                     print(self.play_hint, file=log, flush=True)
                 scope = contextlib.nullcontext((cmd, extra))
                 if mode not in ("private", "flatpak"):
-                    session = managed.folder(self.lib.path, g) if self.managed else None
+                    session = (
+                        managed.folder(self.lib.path, g, player)
+                        if self.managed
+                        else None
+                    )
                     scope = confined_player(
                         cmd,
                         env,
                         extra,
-                        self.lib.path,
+                        self.lib.path if session else profile_root,
                         files,
                         session,
                         "retroarch" if session else key,
@@ -1278,7 +1672,8 @@ class Console:
         self.active = gid
         self.started = time.time()
         self.last_exit = None
-        g["last_played"] = self.started
+        self.lib.db["player"] = self.launch_player = player
+        self.progress(g, player)["last_played"] = self.started
         self.lib.save()
         return {"active": gid, "mode": mode}
 
@@ -1414,6 +1809,31 @@ def handler(console, token):
                         data = console.state()
                     elif path == "/api/status":
                         data = console.status()
+                    elif path == "/api/storage":
+                        data = console.storage()
+                    elif path.startswith("/api/avatar/"):
+                        entry = console.validate_player(path.split("/")[-1])
+                        image = console.lib.path / "avatars" / entry["id"]
+                        if (
+                            entry["avatar"] != "photo"
+                            or image.is_symlink()
+                            or not image.is_file()
+                        ):
+                            return self.reply(404, {})
+                        raw = image.read_bytes()
+                        return self.reply(
+                            200,
+                            raw,
+                            (
+                                "image/png"
+                                if raw.startswith(b"\x89PNG")
+                                else (
+                                    "image/jpeg"
+                                    if raw.startswith(b"\xff")
+                                    else "image/webp"
+                                )
+                            ),
+                        )
                     elif path.startswith("/api/banner/"):
                         g = console.lib.game(path.split("/")[-1])
                         if g:
@@ -1431,7 +1851,8 @@ def handler(console, token):
                                     return self.reply(200, banner.read_bytes(), mime)
                         return self.reply(204, b"", "application/octet-stream")
                     elif path.startswith("/api/cover/"):
-                        g = console.lib.game(path.split("/")[-1])
+                        gid = path.split("/")[-1]
+                        g = console.lib.game(gid) or console.steam_games.get(gid)
                         if g:
                             return self.reply(*console.cover(g))
                         return self.reply(204, b"", "application/octet-stream")
@@ -1470,6 +1891,8 @@ def handler(console, token):
                 if path == "/api/decision":
                     console.decide(d)
                     return self.reply(200, {})
+                if path == "/api/steam-connect":
+                    return self.reply(200, console.steam_connect(d))
                 if path == "/api/brave":
                     console.open_browser()
                     return self.reply(200, {})
@@ -1493,7 +1916,28 @@ def handler(console, token):
                         and console.updates.asset
                     ):
                         raise ValueError("Update in progress.")
-                    if path == "/api/retry-cover":
+                    if path == "/api/forget-saves":
+                        console.forget_saves(d["token"])
+                    elif path == "/api/steam-disconnect":
+                        for k in ("steam", "steam_owned", "steam_favorites"):
+                            lib.db.pop(k, None)
+                        console.steam_account = None
+                        console.steam_games = {}
+                        lib.save()
+                    elif path == "/api/steam-uninstall":
+                        result = console.steam_action(d["id"], "uninstall")
+                    elif path == "/api/favorite" and d.get("id") in console.steam_games:
+                        fav = lib.db.setdefault("steam_favorites", [])
+                        aid = d["id"][6:]
+                        if aid in fav:
+                            fav.remove(aid)
+                        else:
+                            fav.append(aid)
+                        console.steam_games[d["id"]]["favorite"] = aid in fav
+                        lib.save()
+                    elif path == "/api/player":
+                        result = console.edit_player(d)
+                    elif path == "/api/retry-cover":
                         game = lib.game(d["id"])
                         if not game:
                             raise ValueError("Game not found.")
@@ -1520,7 +1964,9 @@ def handler(console, token):
                             lib.path / "covers" / (game["id"] + ".custom"), data
                         )
                     elif path == "/api/play":
-                        result = console.play(d["id"], bool(d.get("cold")))
+                        result = console.play(
+                            d["id"], bool(d.get("cold")), d.get("player")
+                        )
                     elif path == "/api/dismiss":
                         lib.db["ignored"].append(d["path"])
                         lib.db["review"] = [
@@ -1566,7 +2012,7 @@ def handler(console, token):
                         g = lib.game(d["id"])
                         if not g or console.active:
                             raise ValueError("Close the running game first.")
-                        base = managed.folder(lib.path, g)
+                        base = managed.folder(lib.path, g, console.player)
                         prev = base / "previous.auto"
                         if not prev.is_file() or not prev.stat().st_size:
                             raise ValueError("Backup missing.")
@@ -1655,14 +2101,17 @@ def handler(console, token):
                             g["name"] = name
                             console.cover_jobs.pop(g["id"], None)
                         else:
-                            if console.active == g["id"] or console.job.get("running"):
-                                raise ValueError("Exit the game first.")
-                            if g.get("source"):
-                                lib.index.pop((g["source"], g["system"]), None)
-                                lib.db["ignored"].append(g["source"])
-                            lib.db["ignored"].append(g["path"])
-                            lib.db["games"].remove(g)
-                            lib.index.pop((g["path"], g["system"]), None)
+                            if g.get("source") and "mode" not in d:
+                                # Older clients only requested removal of the listing.
+                                lib.db["games"].remove(g)
+                                lib.index = {
+                                    k: v for k, v in lib.index.items() if v is not g
+                                }
+                                lib.db["ignored"].extend([g["path"], g["source"]])
+                                lib.save()
+                            else:
+                                console.remove_game(g, d.get("mode", "unlink"))
+                            return self.reply(200, {})
                         lib.save()
                     else:
                         return self.reply(404, {"error": "Not found"})

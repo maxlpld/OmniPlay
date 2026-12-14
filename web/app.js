@@ -473,7 +473,124 @@ document.addEventListener("focusin", (e) => {
   if (id && selection !== id) feature(game(id));
 });
 
+const portraits = ["ocean", "ember", "forest", "lilac", "ice", "rose"];
+const portraitNames = ["Cat", "Fox", "Frog", "Bear", "Penguin", "Rabbit"];
+const photos = new Map();
+let draftPlayer, pendingPlay;
+function portrait(user) {
+  if (user.avatar === "photo" && photos.has(user.id))
+    return `<img class="portrait" src="${photos.get(user.id)}" alt="">`;
+  const i = Math.max(0, portraits.indexOf(user.avatar));
+  const ears = [
+    '<path d="M16 53 16 17Q18 13 42 32H58Q83 12 84 17L84 53"/>',
+    '<path d="M22 60 8 18Q10 10 43 34H57Q90 10 92 18L78 60"/>',
+    '<circle cx="29" cy="37" r="16"/><circle cx="71" cy="37" r="16"/>',
+    '<circle cx="23" cy="32" r="16"/><circle cx="77" cy="32" r="16"/>',
+    '<ellipse cx="50" cy="60" rx="38" ry="43" fill="#192d52"/>',
+    '<ellipse cx="34" cy="32" rx="11" ry="29"/><ellipse cx="66" cy="32" rx="11" ry="29"/>',
+  ][i];
+  return `<svg class="portrait face-${i}" viewBox="0 0 100 100" aria-hidden="true">
+  <g fill="${["#263552", "#ffcd8b", "#acffb4", "#ffe0bd", "#f6f9ff", "#fff2fd"][i]}">${ears}
+  <ellipse cx="50" cy="102" rx="38" ry="32"/><ellipse cx="50" cy="${i === 5 ? 62 : 56}" rx="${i === 4 ? 30 : 36}" ry="30"/></g>
+  <g fill="${i === 0 ? "#fff" : "#182439"}"><ellipse cx="34" cy="54" rx="3.6" ry="5"/><ellipse cx="66" cy="54" rx="3.6" ry="5"/>
+  ${i === 4 ? '<path d="M42 61Q50 56 58 61L50 69Z" fill="#ff9875"/>' : '<path d="M46 60Q50 58 54 60L50 65Z"/><path d="M42 66Q46 70 50 65Q54 70 58 66" fill="none" stroke-width="2.3" stroke="' + (i === 0 ? "white" : "#182439") + '" stroke-linecap="round"/>'}</g>
+  <g fill="#ff8798" opacity=".58"><ellipse cx="25" cy="62" rx="5" ry="2.7"/><ellipse cx="75" cy="62" rx="5" ry="2.7"/></g></svg>`;
+}
+async function loadPhotos() {
+  for (const u of state.players || []) {
+    if (u.avatar !== "photo" || photos.has(u.id)) continue;
+    const r = await fetch("/api/avatar/" + u.id, {
+      headers: { "X-Omni-Token": token },
+    });
+    if (r.ok) photos.set(u.id, URL.createObjectURL(await r.blob()));
+  }
+  const user = state.players?.find((u) => u.id === state.player);
+  if (user) {
+    $("#who").innerHTML = portrait(user);
+    $("#who").title = user.name + " · Players";
+  }
+}
+function playerCards(launch = false) {
+  return `<div class="player-list">${(state.players || []).map((u) => `<button class="player-card" ${launch ? "data-as" : "data-edit-player"}="${u.id}">${portrait(u)}<strong>${esc(u.name)}</strong></button>`).join("")}
+  ${state.players?.length < 12 ? `<button class="player-card" data-add-player><span class="portrait new-player">${icon("plus")}</span><strong>Add player</strong></button>` : ""}</div>`;
+}
+function choosePlayer(id, cold) {
+  pendingPlay = { id, cold };
+  const g = game(id);
+  openModal(`<section class="chooser"><p class="eyebrow">${esc(pretty(g))}</p><h2>Who’s playing?</h2>${playerCards(true)}
+  <p class="muted">${g.system === "steam" ? "Steam uses the active Steam account for saves." : cold ? "Start from boot for the selected player." : "Each player has their own saves."}</p></section>`);
+  modal.querySelector('[data-as="' + state.player + '"]')?.focus();
+}
+function playerEditor(id, keep = false) {
+  if (!keep)
+    draftPlayer = {
+      ...((state.players || []).find((u) => u.id === id) || {
+        name: "",
+        avatar: portraits[(state.players?.length || 0) % 6],
+      }),
+    };
+  const u = draftPlayer;
+  openModal(`<h2>${u.id ? "Edit player" : "New player"}</h2><div class="identity">${portrait(u)}<label>Player name<input id="player-name" maxlength="24" autocomplete="off" placeholder="Your name" value="${esc(u.name)}"></label></div>
+  <div class="avatar-list">${portraits.map((avatar, i) => `<button aria-label="${portraitNames[i]}" aria-pressed="${u.avatar === avatar}" data-avatar="${avatar}">${portrait({ avatar })}</button>`).join("")}</div>
+  <button data-picture>${icon("folder")}${u.picture ? esc(u.picture.split("/").pop()) : "Choose a photo"}</button>
+  <p class="muted">PNG, JPEG or WebP up to 5 MiB</p>
+  <div class="actions"><button class="primary" data-save-player>${u.id ? "Save changes" : "Create player"}</button>
+  ${u.id && u.id !== state.player ? `<button data-select-player="${u.id}">Switch to ${esc(u.name)}</button>` : ""}</div>`);
+  $("#player-name").focus();
+}
+function bytes(n) {
+  if (n == null) return "Unavailable";
+  const i = Math.max(0, Math.min(4, Math.floor(Math.log2(n || 1) / 10)));
+  return (
+    (n / 1024 ** i).toLocaleString(undefined, { maximumFractionDigits: 1 }) +
+    " " +
+    ["B", "KiB", "MiB", "GiB", "TiB"][i]
+  );
+}
+async function storagePage() {
+  const target = $("#storage-info"),
+    s = await api("storage");
+  if (!target?.isConnected) return;
+  const entries = [
+    ...s.rows,
+    ...state.games.filter((g) => g.system === "steam" && g.installed),
+  ]
+    .filter((x) => game(x.id))
+    .sort((a, b) => b.size - a.size);
+  target.innerHTML = `<div class="panel capacity"><small>OMNIS drive</small><h3>${bytes(s.free)} free <span>of ${bytes(s.total)}</span></h3>
+  <progress max="${s.total}" value="${s.total - s.free}"></progress><small>${s.retained.length ? s.retained.length + " removed · " : ""}Sizes include games on other drives.</small></div>
+  <div class="section"><h3>Games by size</h3><button data-reload-storage>Refresh</button></div>
+  ${
+    entries
+      .map((x) => {
+        const g = game(x.id);
+        return `<button class="disk-game" data-manage="${g.id}">${art(g)}<span><strong>${esc(pretty(g))}</strong><small>${esc(label(g))} · ${g.system === "steam" ? "Managed by Steam" : g.source ? "OMNIS copy" : "Linked file"}${x.saves ? " · " + bytes(x.saves) + " save data" : ""}</small></span><b>${bytes(x.size)}</b>${icon("right")}</button>`;
+      })
+      .join("") || "<p>No games installed yet.</p>"
+  }
+  ${s.retained.length ? `<div class="section"><h3>Kept saves</h3></div><p class="muted">Reimport the same game file to reconnect these saves.</p>${s.retained.map((x) => `<button class="disk-game" data-forget="${esc(x.token)}"><span>${esc(x.name)}</span><b>${bytes(x.size)}</b>${icon("right")}</button>`).join("")}` : ""}`;
+}
+function manageGame(id) {
+  const g = game(id);
+  const steam = g.system === "steam";
+  openModal(`<p class="eyebrow">${esc(label(g))} · ${bytes(g.size)}</p><h2>${esc(pretty(g))}</h2>
+ <p>${steam ? "Steam manages installation and saves. Confirm removal in Steam." : g.source ? "Remove the stored game for all players. The original download stays untouched. Reimport the identical file to recover retained progress." : "This file lives outside OMNIS. Removing its listing keeps the original and saves, and frees no disk space."}</p>
+ ${g.legacy ? "<p>Older shared emulator data will stay on disk.</p>" : ""}
+ <div class="actions"><button data-cancel-storage>Cancel</button>${steam ? `<button data-steam-remove="${id}">Uninstall in Steam</button>` : g.source ? `<button data-delete-kind="keep" data-id="${id}">Remove game · keep saves</button><button class="danger" data-delete-kind="all" data-id="${id}">Remove game and all players’ saves</button>` : `<button data-confirm-remove="${id}" data-mode="unlink">Remove listing</button>`}</div>`);
+}
+function steamSettings() {
+  const count = state.games.filter((g) => g.system === "steam").length;
+  return `<div class="panel"><h3>${state.steam ? esc(state.steam.name) : "Connect Steam"}</h3>
+ <p>${state.steam ? count + " games in your shared library. Refresh after changing installations." : "Sign in to the Steam app on this device. Connect to show installed titles from its library folders."}</p>
+ <div class="actions"><button class="primary" data-sync-steam>${state.steam ? "Refresh Steam" : "Connect Steam"}</button>${state.steam_linked ? "<button data-unlink-steam>Disconnect</button>" : ""}</div>
+ <p class="muted">Steam opens its own games and controls saves, purchases and cloud sync. OMNIS profiles do not switch Steam accounts. Steam titles run outside the OMNIS emulator sandbox.</p></div>
+ ${state.steam ? `<div class="panel"><h3>Include uninstalled games</h3><p>Optional · Enter your Steam Web API key for one sync. OMNIS sends it only to Steam and saves the game list locally. Never enter a password.</p><input id="steam-key" type="password" maxlength="32" autocomplete="off" placeholder="Steam Web API key"><button data-owned-steam>Sync owned games</button></div>` : ""}`;
+}
+
 const categories = [
+  ["people", "pad", "Players"],
+  ["storage", "folder", "Storage"],
+  ["steam", "play", "Steam"],
   ["general", "screen", "Display"],
   ["playback", "pulse", "Gameplay"],
   ["keys", "keys", "Keyboard"],
@@ -493,6 +610,9 @@ function settingsBody() {
   if (!target) return;
   const title = categories.find((c) => c[0] === section)[2];
   const pages = {
+    people: `<p class="muted">One shared library. Choose a player before launch when there’s more than one. Your original saves belong to the first player.</p>${playerCards()}<p>Active player · ${esc(state.players?.find((u) => u.id === state.player)?.name)}</p>`,
+    storage: '<div id="storage-info">Checking storage…</div>',
+    steam: steamSettings(),
     privacy: `<div class="panel"><h3>Private Brave</h3><p>Browse HTTPS sites in a temporary profile. Your usual cookies, files and clipboard stay outside. Websites can still see your public IP. Avoid signing in.</p><button class="primary" data-brave>Open private Brave</button><p class="muted">Wait for a download to finish, then choose Finish &amp; check. Select one game or archive to import. Closing discards temporary downloads.</p></div><div class="panel"><h3>Download protection</h3><p>ClamAV checks signatures, YARA looks for suspicious patterns and file checks look for disguised applications. Archives get a second check after extraction.</p><p>Browser and direct downloads require every check to pass. Large files above 1800 MiB cannot pass a full scan. No scanner can guarantee safety.</p><p>For an existing game, open Library → game → Check files.</p></div>`,
     general: `<div class="panel"><div class="row"><div><strong>Window mode</strong><small>F11 to switch at any time</small></div><button data-fullscreen>${state.window_mode === "console" ? "Switch to desktop" : "Switch to console"}</button></div><div class="row"><strong>Interface size</strong><button data-tv>Automatic</button></div><div class="row"><strong>Display</strong><button data-panel="display">Move to next display</button></div></div><div class="panel"><h3>Picture</h3>${profileButtons()}</div><button data-demo>${icon("play")}Play arcade demo</button>`,
     devices: `<div class="panel"><h3>Connected controllers</h3><p id="pads"></p><button data-panel="bluetooth">Pair controllers</button></div><div class="panel"><h3>Wii</h3><button data-wii-settings>Wii Remotes & accessories ${icon("right")}</button></div>`,
@@ -508,6 +628,7 @@ function settingsBody() {
       : section === "playback"
         ? playback()
         : pages[section]);
+  if (section === "storage") storagePage().catch((e) => toast(e.message));
   if (section === "engines") refreshEngines().catch((e) => toast(e.message));
   updateInstall();
   syncScreen();
@@ -710,7 +831,15 @@ const catalog = (g) =>
   ["ps5", "xone", "series", "switch2", "vita"].includes(g.system) ||
   /\.pkg$/i.test(g.path);
 const playLabel = (g) =>
-  catalog(g) ? "Catalog only" : g.resume ? "Resume" : "Play";
+  g.system === "steam"
+    ? g.installed
+      ? "Play in Steam"
+      : "Install in Steam"
+    : catalog(g)
+      ? "Catalog only"
+      : g.resume
+        ? "Resume"
+        : "Play";
 const routeLabel = (g) =>
   catalog(g)
     ? "Catalog only"
@@ -724,7 +853,7 @@ const routeLabel = (g) =>
 const art = (g) =>
   `<div data-cover="${esc(g.id)}" class="art"><span>${esc(g.system.toUpperCase())}</span><strong>${esc(pretty(g))}</strong></div>`;
 const tile = (g) =>
-  `<button class="tile" data-game="${g.id}">${art(g)}<div class="title">${g.favorite ? icon("heart") : ""}${esc(pretty(g))}</div><div class="sub">${esc(label(g))}</div></button>`;
+  `<button class="tile" data-game="${g.id}">${art(g)}<div class="title">${g.favorite ? icon("heart") : ""}${esc(pretty(g))}</div><div class="sub">${esc(label(g))} · ${g.system === "steam" && !g.installed ? "Not installed" : bytes(g.size)}</div></button>`;
 const grid = (gs) =>
   gs.length
     ? `<div class="grid">${gs.map(tile).join("")}</div>`
@@ -735,6 +864,7 @@ const options = () =>
   `<option value="auto">Automatic detection</option>${Object.entries(
     state.systems,
   )
+    .filter(([k]) => k !== "steam")
     .map(([k, v]) => `<option value="${k}">${esc(v)}</option>`)
     .join("")}`;
 function openModal(html) {
@@ -743,6 +873,7 @@ function openModal(html) {
     $("#toast").hidden = true;
   }
   $("#modalBody").innerHTML = html;
+  modal.classList.toggle("choose-player", !!$(".chooser"));
   if (!modal.open) modal.showModal();
   modal.querySelector("button:not([disabled]),input")?.focus();
 }
@@ -1040,17 +1171,26 @@ let artworkId,
   bluetoothList = [];
 async function browse(mode, path = "") {
   pickerMode = mode;
-  listing = await api("browse", { path, exe: mode === "exe", art: mode === "art" });
+  listing = await api("browse", {
+    path,
+    exe: mode === "exe",
+    art: mode === "art" || mode === "photo",
+  });
   openModal(
     `<h2>${mode === "folder" ? "Choose folder" : "Choose file"}</h2><p>${esc(listing.path)}</p><div class="actions"><button data-up>↑ Parent</button><button data-home-dir>Home</button>${mode === "folder" ? '<button class="primary" data-here>Use this folder</button>' : ""}</div><div class="files">${listing.items.map((f, i) => (f.folder || mode !== "folder" ? `<button data-entry="${i}">${f.folder ? "▸ " : ""}${esc(f.name)}</button>` : "")).join("")}</div>`,
   );
 }
 async function picked(path) {
-  if (pickerMode === "art") {
+  if (pickerMode === "photo") {
+    draftPlayer.picture = path;
+    playerEditor(null, true);
+  } else if (pickerMode === "art") {
     await api("set-cover", { id: artworkId, path });
     const previous = covers.get(artworkId);
     covers.delete(artworkId);
-    previous?.then(src => { if (src) URL.revokeObjectURL(src); });
+    previous?.then((src) => {
+      if (src) URL.revokeObjectURL(src);
+    });
     closeModal();
     wallId = "";
     render();
@@ -1118,6 +1258,7 @@ async function refresh(renderPage = false) {
   const prev = state.active,
     old = state.install;
   state = await api("state");
+  await loadPhotos();
   importStatus(state.job);
   if (pausedId && !state.active) hidePause();
   if ($("#job")) $("#job").textContent = state.job?.message || "";
@@ -1199,23 +1340,31 @@ function isInside(g) {
   );
 }
 function storageInfo(g) {
-  const path = `<p class="muted">${esc(g.path)}</p>` +
-    (g.scan_warnings || []).map(x => `<p>Import warning · ${esc(x)}</p>`).join("");
-  if (g.missing_copy) return `<strong>Stored file missing · keep the original</strong>${path}`;
+  const path =
+    `<p class="muted">${esc(g.path)}</p>` +
+    (g.scan_warnings || [])
+      .map((x) => `<p>Import warning · ${esc(x)}</p>`)
+      .join("");
+  if (g.missing_copy)
+    return `<strong>Stored file missing · keep the original</strong>${path}`;
   if (g.source) return `<strong>Stored in OMNIS</strong>${path}`;
   const action = g.copyable
     ? `<button data-store="${g.id}">Copy to OMNIS</button>`
     : "<p>Keep this game and its companion files together.</p>";
   return `<strong>Linked · keep the original file</strong>${path}${action}`;
 }
-let question = null, lastImport = "", progressJob = "";
+let question = null,
+  lastImport = "",
+  progressJob = "";
 async function beginImport(kind, data = {}) {
   const { id } = await api(kind, data);
   await watchImport(id);
 }
 async function watchImport(id) {
   progressJob = id;
-  openModal('<div class="eyebrow">Import</div><h2>Checking files</h2><p id="fileName"></p><progress></progress><p id="copyStatus">Preparing…</p>');
+  openModal(
+    '<div class="eyebrow">Import</div><h2>Checking files</h2><p id="fileName"></p><progress></progress><p id="copyStatus">Preparing…</p>',
+  );
   await refresh();
 }
 async function answerImport(action) {
@@ -1223,12 +1372,12 @@ async function answerImport(action) {
   const token = question.token;
   question = null;
   closeModal();
-  await api("decision", {token, action});
+  await api("decision", { token, action });
   await refresh();
 }
 modal.addEventListener("close", () => {
   if (!modal.open && question)
-    answerImport(question.actions[0]).catch(e => toast(e.message));
+    answerImport(question.actions[0]).catch((e) => toast(e.message));
 });
 function importStatus(job) {
   if (!job?.id) return;
@@ -1245,13 +1394,25 @@ function importStatus(job) {
     }
     if (!q || question || (modal.open && !$("#copyStatus"))) return;
     question = q;
-    const titles = {warning:"Review this file", stored:"Game saved", erase:"Delete the original?",system:"Choose a console",download:"Check a download"};
-    const labels = {skip:"Skip import",keep:"Keep original",delete:"Delete original…",erase:"Delete permanently",override:"Import anyway"};
+    const titles = {
+      warning: "Review this file",
+      stored: "Game saved",
+      erase: "Delete the original?",
+      system: "Choose a console",
+      download: "Check a download",
+    };
+    const labels = {
+      skip: "Skip import",
+      keep: "Keep original",
+      delete: "Delete original…",
+      erase: "Delete permanently",
+      override: "Import anyway",
+    };
     openModal(`<div class="eyebrow">Import · OMNIS</div><h2>${titles[q.kind]}</h2>
       <p><bdi>${esc(q.path)}</bdi></p>
       <p>${esc(q.message)}</p>
-      ${q.kind==="warning" ? '<p class="muted">If you are unsure, skip this file. Scanning and isolation cannot guarantee safety.</p>' : ""}
-      <div class="actions">${q.actions.map((a,i)=>`<button class="${i===0?"primary":(["delete","erase","override"].includes(a)?"danger":"")}" data-decision="${esc(a)}">${esc(labels[a] || state.systems[a] || a)}</button>`).join("")}</div>`);
+      ${q.kind === "warning" ? '<p class="muted">If you are unsure, skip this file. Scanning and isolation cannot guarantee safety.</p>' : ""}
+      <div class="actions">${q.actions.map((a, i) => `<button class="${i === 0 ? "primary" : ["delete", "erase", "override"].includes(a) ? "danger" : ""}" data-decision="${esc(a)}">${esc(labels[a] || state.systems[a] || a)}</button>`).join("")}</div>`);
     $("#modalBody button").focus();
     return;
   }
@@ -1260,20 +1421,27 @@ function importStatus(job) {
   if (progressJob === job.id) {
     progressJob = "";
     if ($("#copyStatus")) closeModal();
-    if (job.game && ["import","brave","download"].includes(job.kind)) go("library");
-    if (job.game && ["beacon","store","recheck"].includes(job.kind)) details(job.game);
+    if (job.game && ["import", "brave", "download"].includes(job.kind))
+      go("library");
+    if (job.game && ["beacon", "store", "recheck"].includes(job.kind))
+      details(job.game);
   }
   if ($("#importResult")) $("#importResult").textContent = job.message;
-  if (job.kind !== "startup" || job.message !== "0 added · 0 skipped") toast(job.message);
+  if (job.kind !== "startup" || job.message !== "0 added · 0 skipped")
+    toast(job.message);
 }
 function details(id) {
   const g = game(id);
   if (!g) return;
+  if (g.system === "steam")
+    return openModal(
+      `<div class="eyebrow">Steam · ${g.installed ? bytes(g.size) : "Not installed"}</div><h2>${esc(g.name)}</h2>${art(g)}<p>Uses the active Steam account and Steam saves. Runs outside the OMNIS sandbox.</p><div class="actions"><button class="primary" data-play="${g.id}">${playLabel(g)}</button><button data-favorite="${g.id}">${g.favorite ? "Unfavorite" : "Favorite"}</button>${g.installed ? `<button data-manage="${g.id}">Manage storage</button>` : ""}</div>`,
+    );
   openModal(
-    `<div class="eyebrow">${esc(label(g))}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
+    `<div class="eyebrow">${esc(label(g))} · ${bytes(g.size)}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
   );
 }
-async function play(id, cold = false) {
+async function play(id, cold = false, player = null) {
   if (state.active && state.active !== id) {
     toast("Save and close the running game first, then select Play again.");
     return;
@@ -1283,7 +1451,22 @@ async function play(id, cold = false) {
     return;
   }
   try {
-    await api("play", { id, cold });
+    if (!player && state.players?.length > 1) return choosePlayer(id, cold);
+    const result = await api("play", {
+      id,
+      cold,
+      player: player || state.player,
+    });
+    if (result.steam) {
+      closeModal();
+      await refresh(true);
+      toast(
+        result.steam === "run"
+          ? "Opening game in Steam…"
+          : "Confirm installation in Steam.",
+      );
+      return;
+    }
   } catch (e) {
     openModal(
       `<h2>Launch help</h2><p>${esc(e.message)}</p><button data-go="engines">Open engines</button>`,
@@ -1321,12 +1504,91 @@ document.addEventListener(
     const b = e.target.closest("button");
     if (!b || b.id === "fullscreen" || b.id === "closeModal") return;
     const d = b.dataset;
-    if (d.brave !== undefined) {
-      await api("brave",{});
+    if (d.people !== undefined) {
+      go("settings");
+      section = "people";
+      settings();
+      $("[data-edit-player]")?.focus();
+    } else if (d.addPlayer !== undefined || d.editPlayer) {
+      if (!$(".chooser")) pendingPlay = null;
+      playerEditor(d.editPlayer);
+    } else if (d.avatar) {
+      draftPlayer.name = $("#player-name").value;
+      draftPlayer.avatar = d.avatar;
+      delete draftPlayer.picture;
+      playerEditor(null, true);
+      $('[data-avatar="' + d.avatar + '"]').focus();
+    } else if (d.picture !== undefined) {
+      draftPlayer.name = $("#player-name").value;
+      await browse("photo");
+    } else if (d.savePlayer !== undefined || d.selectPlayer) {
+      const data = d.selectPlayer
+        ? { select: d.selectPlayer }
+        : { ...draftPlayer, name: $("#player-name").value.trim() };
+      const result = await api("player", data);
+      if (photos.has(result.id)) {
+        URL.revokeObjectURL(photos.get(result.id));
+        photos.delete(result.id);
+      }
+      await refresh(true);
+      if (view === "settings") settingsBody();
+      if (pendingPlay) {
+        const p = pendingPlay;
+        pendingPlay = null;
+        await play(p.id, p.cold, result.id);
+      } else closeModal();
+    } else if (d.as) {
+      const p = pendingPlay;
+      pendingPlay = null;
+      await play(p.id, p.cold, d.as);
+    } else if (d.syncSteam !== undefined || d.ownedSteam !== undefined) {
+      const key =
+        d.ownedSteam !== undefined ? $("#steam-key").value.trim() : "";
+      if (d.ownedSteam !== undefined && !key)
+        throw Error("Enter a Steam Web API key.");
+      if ($("#steam-key")) $("#steam-key").value = "";
+      toast("Reading Steam library…");
+      const result = await api("steam-connect", { key });
+      await refresh();
+      settingsBody();
+      toast(result.count + " Steam games linked");
+    } else if (d.unlinkSteam !== undefined) {
+      await api("steam-disconnect", {});
+      await refresh();
+      filter = "all";
+      settingsBody();
+      toast("Steam disconnected");
+    } else if (d.steamRemove) {
+      await api("steam-uninstall", { id: d.steamRemove });
+      closeModal();
+      toast("Confirm in Steam, then refresh storage.");
+    } else if (d.reloadStorage !== undefined) {
+      if (state.steam) await api("steam-connect", {});
+      await refresh();
+      settingsBody();
+    } else if (d.forget) {
+      openModal(
+        `<h2>Delete kept saves?</h2><p>This permanently deletes all players’ dedicated saves for ${esc(b.querySelector("span").textContent)}.</p><div class="actions"><button data-cancel-storage>Cancel</button><button class="danger" data-erase-saves="${esc(d.forget)}">Delete saves</button></div>`,
+      );
+    } else if (d.eraseSaves) {
+      await api("forget-saves", { token: d.eraseSaves });
+      closeModal();
+      settingsBody();
+      toast("Saves deleted");
+    } else if (d.manage) manageGame(d.manage);
+    else if (d.cancelStorage !== undefined) closeModal();
+    else if (d.deleteKind) {
+      const g = game(d.id),
+        all = d.deleteKind === "all";
+      openModal(
+        `<h2>Remove ${esc(pretty(g))}?</h2><p>${all ? "This permanently deletes the OMNIS copy and every player's dedicated saves and resume points." : "The game copy will be deleted. Every player’s saves will stay on this device."}</p><div class="actions"><button data-cancel-storage>Cancel</button><button class="danger" data-confirm-remove="${g.id}" data-mode="${d.deleteKind}">${all ? "Delete game and saves" : "Delete game only"}</button></div>`,
+      );
+    } else if (d.brave !== undefined) {
+      await api("brave", {});
       toast("Starting private Brave…");
-    } else if (d.recheck) await beginImport("recheck",{id:d.recheck});
+    } else if (d.recheck) await beginImport("recheck", { id: d.recheck });
     else if (d.refreshCover) {
-      await api("retry-cover",{id:d.refreshCover});
+      await api("retry-cover", { id: d.refreshCover });
       covers.delete(d.refreshCover);
       render();
       details(d.refreshCover);
@@ -1490,12 +1752,15 @@ document.addEventListener(
     } else if (d.beacon !== undefined) await beginImport("beacon");
     else if (d.inbox !== undefined) await beginImport("inbox");
     else if (d.download !== undefined) {
-      await beginImport("download", {url: $("#url").value.trim(), sha: $("#sha").value.trim()});
+      await beginImport("download", {
+        url: $("#url").value.trim(),
+        sha: $("#sha").value.trim(),
+      });
     } else if (d.review !== undefined || d.dismiss !== undefined) {
       const path = state.review[d.review ?? d.dismiss].path;
-      if (d.choice) await beginImport("import", {path,system:d.choice});
+      if (d.choice) await beginImport("import", { path, system: d.choice });
       else {
-        await api("dismiss", {path});
+        await api("dismiss", { path });
         await refresh();
         $("#review").innerHTML = review();
       }
@@ -1514,14 +1779,17 @@ document.addEventListener(
       artworkId = d.artwork;
       await browse("art");
     } else if (d.store) {
-      await beginImport("store", {id:d.store});
+      await beginImport("store", { id: d.store });
     } else if (d.play) await play(d.play);
     else if (d.pick) await browse(d.pick);
     else if (d.import) {
       const path = $("#path").value.trim(),
         system = $("#system").value;
       if (!path) throw Error("Choose a game file or folder.");
-      await beginImport(d.import === "file" ? "import" : "scan", {path,system});
+      await beginImport(d.import === "file" ? "import" : "scan", {
+        path,
+        system,
+      });
     } else if (d.refreshEngines !== undefined) await refreshEngines();
     else if (d.install) {
       await api("install", { id: d.install });
@@ -1546,17 +1814,14 @@ document.addEventListener(
       wallId = "";
       await refresh(true);
       details(d.saveName);
-    } else if (d.remove)
-      confirmBox(
-        "Remove game?",
-        "Only the library entry is removed; your game and saves remain on disk.",
-        "Remove",
-        `data-confirm-remove="${d.remove}"`,
-      );
+    } else if (d.remove) manageGame(d.remove);
     else if (d.confirmRemove) {
-      await api("remove", { id: d.confirmRemove });
+      await api("remove", { id: d.confirmRemove, mode: d.mode });
       closeModal();
+      selection = "";
       await refresh(true);
+      if (view === "settings") settingsBody();
+      toast(d.mode === "unlink" ? "Listing removed" : "Game removed");
     } else if (d.stop !== undefined)
       confirmBox(
         "Force stop game?",
@@ -1753,7 +2018,8 @@ function controller(t) {
       !document.hasFocus() ||
       busy ||
       moved ||
-      state.hosted || (state.integrated && !pausedId)
+      state.hosted ||
+      (state.integrated && !pausedId)
     )
       continue;
     if (!pausedId && !modal.open && view === "home" && edge(3) && selection) {
