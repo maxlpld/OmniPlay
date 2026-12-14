@@ -18,6 +18,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap xvfb x11-xkb-utils libxtst6 libarchive-tools libgtk-3-0t64 libasound2t64 libnss3 libgbm1 gpgv yara file
+          # Exercise the system Brave path used on Ubuntu with AppArmor.
+          python3 -c 'from devices import fetch_browser; from pathlib import Path; fetch_browser(Path("."))'
+          dpkg-deb -x brave.deb "$RUNNER_TEMP/brave"
+          sudo cp -r "$RUNNER_TEMP/brave/opt/brave.com" /opt/
           python3 tests/private_brave.py
       - run: |
           python3 -m unittest discover -s tests

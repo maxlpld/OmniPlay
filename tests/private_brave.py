@@ -16,8 +16,7 @@ import downloads
 
 
 def smoke(root):
-    profile = Path("/etc/apparmor.d/brave")
-    print("System Brave AppArmor profile installed:", profile.is_file(), flush=True)
+    print("System Brave:", Path("/opt/brave.com/brave/brave").is_file(), flush=True)
     browser = Path("/opt/brave.com/brave/brave")
     if not browser.exists():
         devices.fetch_browser(root)
