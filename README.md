@@ -14,7 +14,7 @@ curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-
 
 The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OMNIS for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OMNIS later from Applications → OMNIS. Reinstalling keeps your library, games and saves.
 
-**Upgrading to 0.9.0** Run the command above once, even if you updated inside OMNIS. It installs Bubblewrap, ClamAV, FreshClam, libarchive, YARA, file and the virtual display. Allow time for the first antivirus signature update. Skip imports until all checks are available.
+**Upgrading to 0.9.0** Run the command above once, even if you updated inside OMNIS. It installs Bubblewrap, ClamAV, FreshClam, libarchive, YARA, file, Podman, crun, uidmap and the virtual display. Allow time for the first antivirus signature update. Skip imports until all checks are available.
 
 ## Wii Remotes
 
@@ -113,7 +113,7 @@ The installer pins the Flathub remote signing key digest and uses Flatpak GPG ve
 
 ## Private Brave (experimental)
 
-Open **Settings → Security & Brave → Open private Brave** in the Linux desktop app. A new browser profile and a separate Xvfb display start inside Bubblewrap. OMNIS displays the virtual screen and forwards input. The browser has no mount for your home folder, regular browser profile, desktop display or clipboard. The profile uses temporary memory. The only writable host folder is a fresh, empty download directory. The private network namespace is required. If it cannot start, the app blocks the session.
+Open **Settings → Security & Brave → Open private Brave** in the Linux desktop app. A new browser profile and a separate Xvfb display start inside a rootless Podman container. No container image is downloaded. The browser uses its own namespace sandbox and the container has no direct network interface to the host. OMNIS displays the virtual screen and forwards input. The browser has no mount for your home folder, regular browser profile, desktop display or clipboard. The profile uses temporary memory. The only writable host folder is a fresh, empty download directory. The private network namespace is required. An unsuccessful start blocks the session. Recent Podman with crun and working subordinate IDs is required. Sessions expire after an hour.
 
 1. Browse to a trusted HTTPS site. A connection broker allows public IPv4 destinations on port 443. Some sites will not work. Your public IP remains visible. Avoid logins and sensitive information.
 2. After downloading, choose **Finish & check** or press F10 to focus the controls. The browser stops before file selection. Choose one completed game or single-game archive. OMNIS discards the other temporary downloads. **Discard & close** discards everything in the session. A crash may leave temporary files on disk.

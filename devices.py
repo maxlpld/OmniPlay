@@ -1109,9 +1109,22 @@ def web_command(executable, folder, frame, channel, work):
         (root / name).symlink_to("usr/" + name)
     # Create all mount points as the desktop user, including their ancestors.
     # Container root maps to a subordinate ID which cannot own the cleanup.
-    for path in ("etc/ssl/certs", "etc/fonts", "etc/ca-certificates", "etc/X11/xkb",
-                 "usr", "opt/brave.com/brave", "home/player/Downloads", "dev/shm",
-                 "dev/pts", "dev/mqueue", "tmp", "sys/fs/cgroup", "proc", "run"):
+    for path in (
+        "etc/ssl/certs",
+        "etc/fonts",
+        "etc/ca-certificates",
+        "etc/X11/xkb",
+        "usr",
+        "opt/brave.com/brave",
+        "home/player/Downloads",
+        "dev/shm",
+        "dev/pts",
+        "dev/mqueue",
+        "tmp",
+        "sys/fs/cgroup",
+        "proc",
+        "run",
+    ):
         (root / path).mkdir(parents=True, exist_ok=True)
     (root / "etc/passwd").write_text(
         f"player:x:{os.getuid()}:{os.getgid()}::/home/player:/bin/false\n"
@@ -1146,7 +1159,7 @@ def web_command(executable, folder, frame, channel, work):
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--security-opt=seccomp=" + str(seccomp),
-        "--tmpfs=/tmp:rw,size=768m,nosuid,nodev",
+        "--tmpfs=/tmp:rw,size=768m,nosuid,nodev,mode=1777",
         "--shm-size=128m",
         "--pids-limit=384",
         "--timeout=3600",
