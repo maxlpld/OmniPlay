@@ -11,7 +11,7 @@ fi
 sudo apt-get update
 packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez libsdl2-2.0-0 libxres1)
 packages+=(bubblewrap clamav clamav-freshclam libarchive-tools)
-packages+=(file yara xvfb x11-xkb-utils libxtst6 ca-certificates gpgv fonts-liberation)
+packages+=(podman crun uidmap file yara xvfb x11-xkb-utils libxtst6 ca-certificates gpgv fonts-liberation)
 if ! /usr/bin/python3 -c 'import managed,sys; sys.exit(not managed.BUNDLED_BRIDGE)' 2>/dev/null; then
     packages+=(gcc libc6-dev)
 fi

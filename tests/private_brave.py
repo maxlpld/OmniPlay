@@ -43,17 +43,12 @@ def smoke(root):
     os.ftruncate(fd, devices.WEB_BYTES)
     parent, channel = socket.socketpair()
     with parent, channel, patch.object(devices, "__file__", str(script)):
-        command = devices.web_command(browser, incoming, fd, channel.fileno())
-        probe = command[:command.index("--")+1] + [
-            "/bin/sh", "-c",
-            "id; cat /proc/self/attr/current /proc/self/uid_map /proc/sys/user/max_user_namespaces; unshare -Ur unshare -Ur id",
-        ]
-        subprocess.run(probe, env={"PATH": "/usr/bin:/bin"})
+        command = devices.web_command(browser, incoming, fd, channel.fileno(), root)
         with subprocess.Popen(
             command,
             pass_fds=(fd, channel.fileno()),
             stdin=subprocess.PIPE,
-            env={"PATH": "/usr/bin:/bin"},
+            env=devices.web_env(),
             start_new_session=True,
         ) as proc:
             try:
@@ -78,7 +73,7 @@ def smoke(root):
                 else:
                     raise RuntimeError("No completed browser download")
             finally:
-                proc.kill()
+                proc.stdin.close()
                 proc.wait(timeout=10)
                 os.close(fd)
     print("PASS isolated Brave, input and download")

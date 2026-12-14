@@ -1088,44 +1088,77 @@ def browser_child(fd, channel):
     )
 
 
-def web_command(executable, folder, frame, channel):
-    # Chromium needs its own nested user namespace. Keep its sandbox enabled.
-    if not separate_network():
-        raise ValueError("Brave needs a private network namespace. Browser blocked.")
-    args = [
-        "/usr/bin/bwrap",
-        "--die-with-parent",
-        "--unshare-user",
-        "--unshare-net",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--hostname",
-        "omnis",
-        "--cap-drop",
-        "ALL",
-        "--clearenv",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--size",
-        str(768 << 20),
-        "--tmpfs",
-        "/tmp",
-        "--size",
-        str(128 << 20),
-        "--tmpfs",
-        "/dev/shm",
-        "--chdir",
-        "/tmp",
-    ]
+def web_env():
+    return dict(
+        PATH="/usr/bin:/bin",
+        HOME=str(Path.home()),
+        XDG_RUNTIME_DIR=os.environ.get(
+            "XDG_RUNTIME_DIR", "/run/user/" + str(os.getuid())
+        ),
+    )
+
+
+def web_command(executable, folder, frame, channel, work):
+    """Use a rootless container with a separate UID map for Chromium."""
+    if os.getuid() == 0 or not Path("/usr/bin/podman").is_file():
+        raise ValueError("Brave needs rootless Podman. Run the latest OMNIS installer.")
+    work = Path(work)
+    root = work / "root"
+    root.mkdir(mode=0o700)
     for name in ("bin", "sbin", "lib", "lib64"):
-        args += ["--symlink", "usr/" + name, "/" + name]
+        (root / name).symlink_to("usr/" + name)
+    (root / "etc").mkdir()
+    (root / "etc/passwd").write_text(
+        f"player:x:{os.getuid()}:{os.getgid()}::/home/player:/bin/false\n"
+    )
+    (root / "etc/group").write_text(f"player:x:{os.getgid()}:\n")
+    # Preserve the distro filter and allow the isolated browser to build its
+    # own child namespaces. Never install a policy on the host.
+    policy = json.loads(Path("/usr/share/containers/seccomp.json").read_text())
+    if not policy["defaultAction"].startswith("SCMP_ACT_ERRNO"):
+        raise ValueError("Unsupported container policy.")
+    policy["syscalls"].append(
+        {"names": ["clone", "unshare"], "action": "SCMP_ACT_ALLOW"}
+    )
+    seccomp = work / "browser-seccomp.json"
+    seccomp.write_text(json.dumps(policy))
+    args = [
+        "/usr/bin/podman",
+        "--runtime=crun",
+        "run",
+        "--rm",
+        "--interactive",
+        "--rootfs",
+        "--read-only",
+        "--read-only-tmpfs=false",
+        "--userns=keep-id",
+        "--network=none",
+        "--ipc=private",
+        "--pid=private",
+        "--no-hosts",
+        "--http-proxy=false",
+        "--hostname=omnis",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--security-opt=seccomp=" + str(seccomp),
+        "--tmpfs=/tmp:rw,size=768m,nosuid,nodev",
+        "--shm-size=128m",
+        "--pids-limit=384",
+        "--timeout=3600",
+        "--workdir=/tmp",
+        f"--preserve-fd={frame},{channel}",
+        "--log-driver=none",
+        "--env=HOME=/home/player",
+        "--env=DISPLAY=:88",
+        "--env=PATH=/usr/bin:/bin",
+        "--env=LANG=C.UTF-8",
+        "--env=XDG_RUNTIME_DIR=/tmp/runtime",
+        "--env=XDG_CONFIG_HOME=/tmp/config",
+        "--env=XDG_CACHE_HOME=/tmp/cache",
+        "--env=XDG_DATA_HOME=/tmp/data",
+    ]
     for path in (
+        "/usr",
         "/etc/fonts",
         "/etc/ld.so.cache",
         "/etc/ssl/certs",
@@ -1133,31 +1166,18 @@ def web_command(executable, folder, frame, channel):
         "/etc/X11/xkb",
     ):
         if Path(path).exists():
-            args += ["--ro-bind", path, path]
+            args += ["--volume", f"{path}:{path}:ro"]
+    for path in (executable, folder, Path(__file__)):
+        if ":" in str(path) or "," in str(path):
+            raise ValueError("Invalid browser mount.")
     args += [
-        "--ro-bind",
-        str(executable.parent),
-        "/opt/brave.com/brave",
-        "--ro-bind",
-        str(Path(__file__).resolve()),
-        "/browser.py",
-        "--bind",
-        str(folder),
-        "/home/player/Downloads",
-    ]
-    for key, value in dict(
-        HOME="/home/player",
-        DISPLAY=":88",
-        PATH="/usr/bin:/bin",
-        LANG="C.UTF-8",
-        XDG_RUNTIME_DIR="/tmp/runtime",
-        XDG_CONFIG_HOME="/tmp/config",
-        XDG_CACHE_HOME="/tmp/cache",
-        XDG_DATA_HOME="/tmp/data",
-    ).items():
-        args += ["--setenv", key, value]
-    return args + [
-        "--",
+        "--volume",
+        f"{executable.parent}:/opt/brave.com/brave:ro",
+        "--volume",
+        f"{Path(__file__).resolve()}:/browser.py:ro",
+        "--volume",
+        f"{folder}:/home/player/Downloads:rw",
+        str(root),
         "/usr/bin/python3",
         "-I",
         "-S",
@@ -1166,6 +1186,7 @@ def web_command(executable, folder, frame, channel):
         str(frame),
         str(channel),
     ]
+    return args
 
 
 def spawn_session(command, **kwargs):
@@ -1210,6 +1231,7 @@ class PrivateBrowser:
             raise ValueError("Missing virtual display. Run the latest OMNIS installer.")
         self.temp = tempfile.TemporaryDirectory(dir=root, prefix=".web-")
         self.folder = Path(self.temp.name)
+        self.container = tempfile.TemporaryDirectory(dir=root, prefix=".container-")
         self.proc = None
         self.frame = os.memfd_create(
             "OMNIS browser", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING
@@ -1223,14 +1245,20 @@ class PrivateBrowser:
                     fcntl.F_ADD_SEALS,
                     fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL,
                 )
-                args = web_command(executable, self.folder, self.frame, remote.fileno())
+                args = web_command(
+                    executable,
+                    self.folder,
+                    self.frame,
+                    remote.fileno(),
+                    self.container.name,
+                )
                 self.proc = spawn_session(
                     args,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
-                    env={"PATH": "/usr/bin:/bin"},
+                    env=web_env(),
                     pass_fds=(self.frame, remote.fileno()),
                     bufsize=0,
                 )
@@ -1245,9 +1273,8 @@ class PrivateBrowser:
     def stop(self):
         if self.proc:
             self.proc.stdin.close()
-            if self.proc.poll() is None:
-                self.proc.kill()
-            self.proc.wait(timeout=5)
+            self.proc.wait(timeout=10)
+        self.container.cleanup()
         if self.frame is not None:
             os.close(self.frame)
             self.frame = None
