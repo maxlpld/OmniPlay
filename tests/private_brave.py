@@ -44,6 +44,11 @@ def smoke(root):
     parent, channel = socket.socketpair()
     with parent, channel, patch.object(devices, "__file__", str(script)):
         command = devices.web_command(browser, incoming, fd, channel.fileno())
+        probe = command[:command.index("--")+1] + [
+            "/bin/sh", "-c",
+            "id; cat /proc/self/attr/current /proc/self/uid_map /proc/sys/user/max_user_namespaces; unshare -Ur unshare -Ur id",
+        ]
+        subprocess.run(probe, env={"PATH": "/usr/bin:/bin"})
         with subprocess.Popen(
             command,
             pass_fds=(fd, channel.fileno()),

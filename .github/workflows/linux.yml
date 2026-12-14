@@ -23,6 +23,10 @@ jobs:
           dpkg-deb -x brave.deb "$RUNNER_TEMP/brave"
           sudo cp -r "$RUNNER_TEMP/brave/opt/brave.com" /opt/
           python3 tests/private_brave.py
+      - name: Check for Ubuntu sandbox denials
+        if: failure()
+        run: |
+          sudo journalctl -k --since "2 minutes ago" | grep -Ei 'apparmor=.*DENIED.*comm="(brave|unshare|bwrap)"' | tail -10 || true
       - run: |
           python3 -m unittest discover -s tests
           node --check web/app.js
