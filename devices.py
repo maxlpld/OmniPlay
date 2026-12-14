@@ -1291,13 +1291,15 @@ class PrivateBrowser:
             raise
 
     def stop(self):
+        status = None
         if self.proc:
             self.proc.stdin.close()
-            self.proc.wait(timeout=10)
+            status = self.proc.wait(timeout=10)
         self.container.cleanup()
         if self.frame is not None:
             os.close(self.frame)
             self.frame = None
+        return status
 
 
 if __name__ == "__main__":

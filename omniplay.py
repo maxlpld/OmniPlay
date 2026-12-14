@@ -624,9 +624,12 @@ class Console:
             browser = self.browser
             if not browser:
                 return
-            browser.stop()
+            status = browser.stop()
             self.browser = None
             if check:
+                if status:
+                    browser.temp.cleanup()
+                    raise ValueError("Browser stopped unexpectedly. Download discarded.")
                 try:
                     return self.start_import("brave", {}, browser.temp)
                 except Exception:

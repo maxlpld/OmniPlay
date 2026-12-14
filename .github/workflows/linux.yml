@@ -26,7 +26,6 @@ jobs:
           python3 package.py
           bash -n dist/install-desktop.sh
   publish:
-    if: github.event_name == 'workflow_dispatch'
     needs: verify
     permissions:
       contents: write

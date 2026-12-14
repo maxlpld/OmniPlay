@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from unittest.mock import patch
 from urllib.parse import quote
@@ -35,6 +36,7 @@ def smoke(root):
         flush=True,
     )
     sample = """<!doctype html><body style="background:#174d9b"><a id="link" download="Sample.gba" href="data:application/octet-stream;base64,T01OSVM=">Test</a>
+    <img src="https://example.org/omnis-test">
     <script>document.addEventListener('click',e=>{if(e.target.id!='link')document.querySelector('#link').click()})</script></body>"""
     page = "data:text/html," + quote(sample, safe="")
     original = Path(devices.__file__).read_text()
@@ -45,8 +47,18 @@ def smoke(root):
     incoming.mkdir()
     fd = os.memfd_create("OMNIS test", os.MFD_CLOEXEC)
     os.ftruncate(fd, devices.WEB_BYTES)
+    filtered = threading.Event()
+
+    def offline(host):
+        if host == "example.org":
+            filtered.set()
+        raise ValueError("Offline test")
+
     parent, channel = socket.socketpair()
-    with parent, channel, patch.object(devices, "__file__", str(script)):
+    with parent, channel, patch.object(devices, "__file__", str(script)), patch.object(
+        devices, "public_endpoint", offline
+    ):
+        threading.Thread(target=devices._broker, args=(parent,), daemon=True).start()
         command = devices.web_command(browser, incoming, fd, channel.fileno(), root)
         with subprocess.Popen(
             command,
@@ -55,6 +67,7 @@ def smoke(root):
             env=devices.web_env(),
             start_new_session=True,
         ) as proc:
+            channel.close()
             try:
                 for i in range(120):
                     if proc.poll() is not None:
@@ -76,9 +89,12 @@ def smoke(root):
                     time.sleep(0.25)
                 else:
                     raise RuntimeError("No completed browser download")
+                if not filtered.wait(8):
+                    raise RuntimeError("Browser did not reach the network filter")
+                print("PASS private network broker", flush=True)
             finally:
                 proc.stdin.close()
-                proc.wait(timeout=10)
+                assert proc.wait(timeout=10) == 0
                 os.close(fd)
     print("PASS isolated Brave, input and download")
     with tempfile.TemporaryFile() as out:
