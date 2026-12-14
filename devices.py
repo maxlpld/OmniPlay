@@ -1136,7 +1136,7 @@ def web_command(executable, folder, frame, channel, work):
     if not policy["defaultAction"].startswith("SCMP_ACT_ERRNO"):
         raise ValueError("Unsupported container policy.")
     policy["syscalls"].append(
-        {"names": ["clone", "unshare", "chroot", "setns"], "action": "SCMP_ACT_ALLOW"}
+        {"names": ["clone", "unshare", "chroot"], "action": "SCMP_ACT_ALLOW"}
     )
     seccomp = work / "browser-seccomp.json"
     seccomp.write_text(json.dumps(policy))
@@ -1157,6 +1157,8 @@ def web_command(executable, folder, frame, channel, work):
         "--http-proxy=false",
         "--hostname=omnis",
         "--cap-drop=ALL",
+        # Chromium confines its child in a new root in the inner user namespace.
+        "--cap-add=SYS_CHROOT",
         "--security-opt=no-new-privileges",
         "--security-opt=seccomp=" + str(seccomp),
         "--tmpfs=/tmp:rw,size=768m,nosuid,nodev,mode=1777",
