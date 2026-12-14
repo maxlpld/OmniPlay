@@ -1028,6 +1028,7 @@ def browser_child(fd, channel):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (3 << 30, 3 << 30))
     Path("/tmp/runtime").mkdir(mode=0o700)
+    Path("/tmp/.X11-unix").mkdir(mode=0o700)
     profile = Path("/tmp/profile/Default")
     profile.mkdir(parents=True)
     prefs = {
@@ -1065,7 +1066,7 @@ def browser_child(fd, channel):
     _virtual_display(
         fd,
         [
-            "/opt/brave/brave",
+            "/opt/brave.com/brave/brave",
             "--user-data-dir=/tmp/profile",
             "--no-first-run",
             "--no-default-browser-check",
@@ -1136,7 +1137,7 @@ def web_command(executable, folder, frame, channel):
     args += [
         "--ro-bind",
         str(executable.parent),
-        "/opt/brave",
+        "/opt/brave.com/brave",
         "--ro-bind",
         str(Path(__file__).resolve()),
         "/browser.py",

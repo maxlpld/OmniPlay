@@ -2,7 +2,7 @@ name: Linux release
 on:
   push:
     branches: [main]
-    paths: [VERSION]
+    paths: [VERSION, tests/private_brave.py]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,4 +41,6 @@ jobs:
           set -eu
           python3 package.py
           v=$(cat VERSION)
-          gh release create "v$v" dist/*.zip dist/*.sha256 dist/install-desktop.sh --target "$GITHUB_SHA" --title "OMNIS $v for Linux" --notes-file CHANGELOG.md
+          if ! gh release view "v$v" >/dev/null 2>&1; then
+            gh release create "v$v" dist/*.zip dist/*.sha256 dist/install-desktop.sh --target "$GITHUB_SHA" --title "OMNIS $v for Linux" --notes-file CHANGELOG.md
+          fi
