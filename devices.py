@@ -1107,7 +1107,12 @@ def web_command(executable, folder, frame, channel, work):
     root.mkdir(mode=0o700)
     for name in ("bin", "sbin", "lib", "lib64"):
         (root / name).symlink_to("usr/" + name)
-    (root / "etc").mkdir()
+    # Create all mount points as the desktop user, including their ancestors.
+    # Container root maps to a subordinate ID which cannot own the cleanup.
+    for path in ("etc/ssl/certs", "etc/fonts", "etc/ca-certificates", "etc/X11/xkb",
+                 "usr", "opt/brave.com/brave", "home/player/Downloads", "dev/shm",
+                 "dev/pts", "dev/mqueue", "tmp", "sys/fs/cgroup", "proc", "run"):
+        (root / path).mkdir(parents=True, exist_ok=True)
     (root / "etc/passwd").write_text(
         f"player:x:{os.getuid()}:{os.getgid()}::/home/player:/bin/false\n"
     )
@@ -1118,7 +1123,7 @@ def web_command(executable, folder, frame, channel, work):
     if not policy["defaultAction"].startswith("SCMP_ACT_ERRNO"):
         raise ValueError("Unsupported container policy.")
     policy["syscalls"].append(
-        {"names": ["clone", "unshare"], "action": "SCMP_ACT_ALLOW"}
+        {"names": ["clone", "unshare", "chroot", "setns"], "action": "SCMP_ACT_ALLOW"}
     )
     seccomp = work / "browser-seccomp.json"
     seccomp.write_text(json.dumps(policy))

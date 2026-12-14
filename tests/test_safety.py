@@ -189,20 +189,35 @@ class ImportTests(unittest.TestCase):
             self.c.browser_file(folder)
 
     def test_browser_requires_network_namespace(self):
-        with patch.object(
-            devices, "separate_network", return_value=False
-        ), self.assertRaisesRegex(ValueError, "blocked"):
-            devices.web_command(Path("/opt/brave.com/brave/brave"), self.root, 8, 9)
-        with patch.object(devices, "separate_network", return_value=True):
-            cmd = devices.web_command(
-                Path("/opt/brave.com/brave/brave"), self.root, 8, 9
-            )
-        self.assertIn("--unshare-net", cmd)
-        self.assertIn("--clearenv", cmd)
+        args = (Path("/opt/brave.com/brave/brave"), self.root / "in", 8, 9, self.root)
+        with patch("os.getuid", return_value=0), self.assertRaisesRegex(
+            ValueError, "rootless"
+        ):
+            devices.web_command(*args)
+        with patch("os.getuid", return_value=1000), patch.object(
+            Path, "is_file", return_value=True
+        ), patch.object(
+            Path,
+            "read_text",
+            return_value='{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}',
+        ):
+            cmd = devices.web_command(*args)
+        for setting in (
+            "--network=none",
+            "--cap-drop=ALL",
+            "--userns=keep-id",
+            "--read-only",
+            "--security-opt=no-new-privileges",
+            "--rootfs",
+            "--http-proxy=false",
+        ):
+            self.assertIn(setting, cmd)
         self.assertNotIn("--no-sandbox", cmd)
-        self.assertNotIn("--disable-userns", cmd)
-        self.assertEqual(cmd.count("--bind"), 1)
-        self.assertEqual(cmd[cmd.index("--bind") + 2], "/home/player/Downloads")
+        self.assertNotIn("--privileged", cmd)
+        self.assertEqual(
+            [x for x in cmd if x.endswith(":rw")],
+            [str(args[1]) + ":/home/player/Downloads:rw"],
+        )
         self.assertFalse(
             any("Xauthority" in item or ".X11-unix" in item for item in cmd)
         )

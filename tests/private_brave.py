@@ -36,7 +36,9 @@ def smoke(root):
     original = Path(devices.__file__).read_text()
     assert original.count("https://search.brave.com/") == 1
     script = root / "fixture.py"
-    script.write_text(original.replace("https://search.brave.com/", page))
+    script.write_text(original.replace("https://search.brave.com/", page).replace(
+        '"--no-first-run",', '"--no-first-run", "--enable-logging=stderr", "--v=1",'
+    ))
     incoming = root / "empty"
     incoming.mkdir()
     fd = os.memfd_create("OMNIS test", os.MFD_CLOEXEC)
