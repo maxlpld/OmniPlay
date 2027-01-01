@@ -1,4 +1,4 @@
-# Linux 0.11.0
+# Linux 0.11.1
 
 Run the unit suite, node tests/arcade.cjs, node --check web/app.js and python3 package.py. The arcade test uses a recording canvas and synthetic keyboard and gamepad inputs. Unit tests cover blocked imports, temporary cleanup, scanner classification, linked files, retention and recovery. Synthetic reports do not measure antivirus effectiveness.
 

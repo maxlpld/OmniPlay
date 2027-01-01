@@ -201,6 +201,9 @@ def worker(path, action, out, limit):
         if action == "yara":
             args += ["--ro-bind", str(YARA), "/yara"]
         if action == "scan":
+            certs = Path("/etc/clamav/certs")
+            if certs.is_dir():
+                args += ["--ro-bind", str(certs), str(certs)]
             args += [
                 "--ro-bind",
                 str(SCANNER),

@@ -1,5 +1,6 @@
-## Linux 0.11.0
+## Linux 0.11.1
 
+- Mount ClamAV verification certificates read-only inside the scanner so current signatures can load.
 - Run the one-command installer once to prepare supported consoles and test protected playback. Allow several GB and time for antivirus updates.
 - Choose a game directly on Home, import a folder, or download from a trusted source. Press Play when the check finishes. Originals are kept by default.
 - All emulated launches rescan before play. Failed checks cannot be bypassed. Positive ClamAV signatures remove the managed game copy and preserve saves. External files stay untouched.
