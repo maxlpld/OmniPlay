@@ -1,3 +1,10 @@
+## Linux 0.11.0
+
+- Run the one-command installer once to prepare supported consoles and test protected playback. Allow several GB and time for antivirus updates.
+- Choose a game directly on Home, import a folder, or download from a trusted source. Press Play when the check finishes. Originals are kept by default.
+- All emulated launches rescan before play. Failed checks cannot be bypassed. Positive ClamAV signatures remove the managed game copy and preserve saves. External files stay untouched.
+- Compatibility change: incomplete scans now block play, including files over 1800 MiB. Multi-file archives are rejected. Steam is external. Some consoles still require your firmware, keys or BIOS.
+
 ## Linux 0.10.0
 
 - Pick a player before launch when several people share the console. Player 1 keeps existing progress. Choose a name and a built-in portrait or local picture.

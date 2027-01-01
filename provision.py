@@ -76,7 +76,7 @@ class Provision:
         self.path = path
         self.overrides = overrides
         self.info = None
-        self.marker = path / "setup-v3"
+        self.marker = path / "setup-v4"
 
     def busy(self):
         return bool(self.info and self.info["running"])
@@ -126,6 +126,8 @@ class Provision:
                         engine=f"{name} · {n+1} of {len(pending)}",
                         percent=int(100 * n / len(pending)),
                     )
+                    if getattr(self, "terminal", False):
+                        print(self.info["engine"], flush=True)
                     print("Installing", app, file=log)
                     try:
                         run(
@@ -163,3 +165,54 @@ class Provision:
             failed=failures,
             running=False,
         )
+
+
+def setup(root):
+    """Run synchronously so first launch does not compete with provisioning."""
+    import time
+    task = Provision(root, {})
+    task.terminal = True
+    task.info = {}
+    task.worker("defaults")
+    if task.info["failed"]:
+        print("Retrying missing packages once…", flush=True)
+        time.sleep(3)
+        task.worker("defaults")
+    print(task.info["engine"], flush=True)
+    if task.info["failed"]:
+        print("Available systems still work. Missing packages retry automatically on launch.")
+
+
+def smoke():
+    """Run the included game without connecting a display or using player saves."""
+    from devices import confined_player
+    from managed import locate
+    root = Path.home() / ".local/share/omniplay"
+    game = Path(__file__).resolve().parent / "extras/Beacon.gba"
+    installed = locate("gba", root)
+    if not installed:
+        raise SystemExit("The GBA engine did not install correctly.")
+    exe, core = installed
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        session = Path(work)
+        for sub in ("states", "saves"):
+            (session / sub).mkdir()
+        cfg = session / "test.cfg"
+        cfg.write_text(
+            'video_driver = "null"\naudio_driver = "null"\ninput_driver = "null"\n'
+            'input_joypad_driver = "null"\nconfig_save_on_exit = "false"\n'
+            'menu_start_screen = "false"\nsavestate_auto_save = "true"\n'
+            'sort_savestates_enable = "false"\n'
+            f'savestate_directory = "{session}/states"\nsavefile_directory = "{session}/saves"\n'
+        )
+        cmd = [exe, "-v", "-c", str(cfg), "--max-frames=120", "-L", core, str(game)]
+        with confined_player(cmd, None, {}, root, [game], session, "retroarch") as (launch, opts):
+            with (root / "playback-test.log").open("w") as log:
+                result = subprocess.run(launch, **opts, timeout=60, stdin=subprocess.DEVNULL,
+                                        stdout=log, stderr=subprocess.STDOUT)
+        if result.returncode or not any(p.stat().st_size for p in (session / "states").rglob("*.auto")):
+            raise SystemExit("Beacon playback check failed. See " + str(root / "playback-test.log"))
+
+
+if __name__ == "__main__":
+    setup(Path.home() / ".local/share/omniplay")

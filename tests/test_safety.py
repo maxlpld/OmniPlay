@@ -34,11 +34,11 @@ class ImportTests(unittest.TestCase):
         self.fail(self.c.job)
 
     def test_decisions_are_single_use_and_file_bound(self):
-        with patch("downloads.scan", return_value="test alert"):
-            self.c.start_import("import", dict(path=str(self.p)))
+        with patch("downloads.scan", return_value=""):
+            self.c.start_import("import", dict(path=str(self.p), ask_original=True))
             q = self.await_job(True)["prompt"]
-            self.assertEqual(q["actions"], ["skip", "override", "delete"])
-            self.assertFalse(self.c.lib.db["games"])
+            self.assertEqual(q["actions"], ["keep", "delete"])
+            self.assertEqual(len(self.c.lib.db["games"]), 1)
             with self.assertRaises(ValueError):
                 self.c.decide(dict(token=q["token"], action="erase"))
             self.c.decide(dict(token=q["token"], action="delete"))
@@ -51,19 +51,64 @@ class ImportTests(unittest.TestCase):
             self.c.decide(dict(token=confirmation["token"], action="erase"))
             self.assertIn("changed", self.await_job()["message"])
             self.assertEqual(self.p.read_bytes(), b"replacement")
-            self.assertFalse(self.c.lib.db["games"])
+            self.assertEqual(len(self.c.lib.db["games"]), 1)
 
-    def test_detected_file_erase_or_skip(self):
-        for answers in (["skip"], ["delete", "keep"], ["delete", "erase"]):
-            with patch("downloads.scan", return_value="test detection"), patch.object(
-                self.c, "ask", side_effect=answers
-            ), self.assertRaises(Skipped):
+    def test_block_without_prompt(self):
+        for report in ("test detection", downloads.Detection("signature"), "incomplete"):
+            with patch("downloads.scan", return_value=report), patch.object(
+                self.c, "ask"
+            ) as ask, self.assertRaisesRegex(Skipped, "blocked"):
                 self.c.ingest(self.p)
-            self.assertEqual(self.p.exists(), answers[-1] != "erase")
+            ask.assert_not_called()
+            self.assertTrue(self.p.exists())
             self.assertFalse(self.c.lib.db["games"])
             self.assertFalse(list((self.c.lib.path / "games").iterdir()))
 
+    def test_positive_rescan_removes_only_managed_game(self):
+        import managed
+        with patch("downloads.scan", return_value=""), patch.object(self.c, "ask") as ask:
+            g, _ = self.c.ingest(self.p)
+            ask.assert_not_called()
+        saved = managed.folder(self.c.lib.path, g) / "states" / "progress.auto"
+        saved.parent.mkdir(parents=True)
+        saved.write_bytes(b"progress")
+        with patch("downloads.scan", return_value="incomplete"), self.assertRaisesRegex(ValueError, "blocked"):
+            self.c.play(g["id"])
+        self.assertTrue(Path(g["path"]).is_file())
+        with patch("downloads.scan", return_value=downloads.Detection("signature")), self.assertRaisesRegex(ValueError, "removed"):
+            self.c.play(g["id"])
+        self.assertFalse(Path(g["path"]).parent.exists())
+        self.assertTrue(self.p.is_file())
+        self.assertEqual(saved.read_bytes(), b"progress")
+        self.assertFalse(self.c.lib.db["games"])
+        self.assertFalse(self.c.job.get("running"))
+        with patch("downloads.scan", return_value=""):
+            restored, _ = self.c.ingest(self.p)
+        self.assertEqual(managed.folder(self.c.lib.path, restored), saved.parent.parent)
+
+    def test_linked_detection_never_deletes_external_game(self):
+        g, _ = self.c.lib.add(self.p)
+        with patch("downloads.scan", return_value=downloads.Detection("signature")), self.assertRaisesRegex(ValueError, "blocked"):
+            self.c.play(g["id"])
+        self.assertTrue(self.p.is_file())
+        self.assertTrue(g["scan_blocked"])
+
+    def test_scan_classification(self):
+        for name, positive in (("Heuristics.Limits.Exceeded", False), ("Test.Signature", True)):
+            def report(path, action, out, limit):
+                if action == "scan":
+                    out.write(("/input: " + name + " FOUND").encode())
+                    return 1, ""
+                if action == "mime":
+                    out.write(b"application/octet-stream")
+                return 0, ""
+            with patch("downloads.worker", report), patch.object(downloads, "SCANNER", self.p), patch.object(downloads, "DATABASE", self.root):
+                result = downloads.scan(self.p, {})
+                self.assertTrue(result)
+                self.assertEqual(isinstance(result, downloads.Detection), positive)
+
     def test_corrupt_copy_cannot_delete_source(self):
+        self.c.job["ask_original"] = True
         def respond(kind, source, message, actions):
             if kind == "stored":
                 g = Library(self.c.lib.path).db["games"][0]
@@ -82,7 +127,7 @@ class ImportTests(unittest.TestCase):
             self.c, "ask", return_value="skip"
         ) as prompt, self.assertRaises(Skipped):
             self.c.ingest(self.p)
-        self.assertIn("missing", prompt.call_args.args[2])
+        prompt.assert_not_called()
 
     def test_scan_checks_each_track_and_stops_before_new_data(self):
         cue = self.root / "demo.cue"
@@ -312,23 +357,18 @@ if len(sys.argv)>2:
             ) as (launch, extra):
                 subprocess.run(launch, check=True, **extra)
 
-    def test_archive_scanned_twice_then_confirmed(self):
+    def test_archive_and_payload_must_both_pass(self):
         with zipfile.ZipFile(self.arc, "w") as z:
             z.writestr("sub/Game.gba", b"fixture")
-        with patch(
-            "downloads.scan", side_effect=["", "test detection"]
-        ) as scan, patch.object(
-            self.c, "ask", side_effect=["override", "delete", "erase"]
-        ) as ask:
+        with patch("downloads.scan", side_effect=["", "test detection"]) as scan, patch.object(self.c, "ask") as ask:
+            with self.assertRaises(Skipped):
+                self.c.ingest(self.arc)
+            ask.assert_not_called()
+            self.assertEqual([x.args[0].suffix for x in scan.call_args_list], [".zip", ".gba"])
+        self.assertTrue(self.arc.exists())
+        self.assertFalse(list((self.c.lib.path / "games").iterdir()))
+        with patch("downloads.scan", return_value=""):
             game, _ = self.c.ingest(self.arc)
-        self.assertEqual(
-            [x.args[0].suffix for x in scan.call_args_list], [".zip", ".gba"]
-        )
-        self.assertEqual(
-            [x.args[0] for x in ask.call_args_list], ["warning", "stored", "erase"]
-        )
-        self.assertFalse(self.arc.exists())
-        self.assertTrue(game["scan_warnings"])
         self.assertEqual(Path(game["path"]).read_bytes(), b"fixture")
 
     def test_unsafe_archives_cannot_be_overridden(self):
@@ -341,7 +381,7 @@ if len(sys.argv)>2:
                 self.c, "ask", return_value="skip"
             ) as ask, self.assertRaises(Skipped):
                 self.c.ingest(self.arc)
-            self.assertNotIn("override", ask.call_args.args[3])
+            ask.assert_not_called()
             self.assertFalse(self.c.lib.db["games"])
 
     def test_extra_executable_is_never_extracted(self):
@@ -350,10 +390,8 @@ if len(sys.argv)>2:
             z.writestr("run.sh", b"#!/bin/sh")
         with patch("downloads.scan", return_value=""), patch.object(
             self.c, "ask", return_value="override"
-        ) as ask:
-            game, _ = self.c.ingest(self.arc)
-        ask.assert_called_once()
-        self.assertEqual(
-            list(Path(game["path"]).parent.iterdir()), [Path(game["path"])]
-        )
+        ) as ask, self.assertRaises(Skipped):
+            self.c.ingest(self.arc)
+        ask.assert_not_called()
+        self.assertFalse(list((self.c.lib.path / "games").iterdir()))
         self.assertTrue(self.arc.exists())

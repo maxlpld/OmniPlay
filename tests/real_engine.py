@@ -36,10 +36,7 @@ with tempfile.TemporaryDirectory() as work:
             prior = checkpoint(lib.path, g)
             if prior:
                 original = Path(g["path"])
-                with patch.object(c, "ask", return_value="keep"), patch(
-                    "downloads.scan", return_value=""
-                ):
-                    c.ingest(original, store=g)
+                c.ingest(original, store=g)
                 original.unlink()
                 assert checkpoint(lib.path, g) == prior
             c.play(g["id"])

@@ -22,12 +22,12 @@ with tempfile.TemporaryDirectory() as tmp:
         url = proc.stdout.readline().strip().split("Open: ", 1)[1]
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
-                executable_path=shutil.which("chromium"),
+                executable_path=shutil.which("google-chrome") or shutil.which("chromium"),
                 headless=True,
                 args=["--no-sandbox"],
             )
             page = browser.new_page(viewport={"width": 1280, "height": 720})
-            page.set_default_timeout(5000)
+            page.set_default_timeout(60000)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.add_init_script(
@@ -51,21 +51,14 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not page.locator("dialog").is_visible()
             page.locator("[data-view=import]").click()
             (path / "disc.iso").write_bytes(b"disc")
+            page.locator("summary").first.click()
             page.locator("#path").fill(tmp)
             page.locator("[data-import=folder]").click()
             page.locator("[data-choice=ps2]").click()
-            button = page.locator("[data-decision=override],[data-decision=keep]").first
-            button.wait_for()
-            if button.get_attribute("data-decision") == "override":
-                button.click()
-            page.locator("[data-decision=keep]").click()
-            page.locator("[data-game]").first.wait_for()
+            page.locator("dialog [data-play]").wait_for()
+            tap(1)
             page.locator("[data-view=import]").click()
             page.locator("[data-beacon]").click()
-            button = page.locator("[data-decision=override],dialog [data-play]").first
-            button.wait_for()
-            if button.get_attribute("data-decision") == "override":
-                button.click()
             page.locator("dialog [data-play]").wait_for()
             tap(1)
             page.locator("[data-view=home]").click()

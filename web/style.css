@@ -1333,3 +1333,17 @@ dialog.choose-player {
 .capacity progress::-webkit-progress-value {
   background: #86c7ff;
 }
+
+.import-grid summary {
+  cursor: pointer;
+  padding: .8em .2em;
+  color: #cbd9ff;
+}
+.import-grid summary:focus-visible {
+  outline: 2px solid currentColor;
+  border-radius: .4em;
+}
+.import-grid .field { margin: .45em 0; min-width: 0; }
+.import-grid .panel { min-width: 0; overflow-wrap: anywhere; }
+.import-grid input[type="checkbox"] { width: auto; min-height: auto; }
+.import-grid p:empty { display: none; }

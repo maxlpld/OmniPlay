@@ -271,6 +271,10 @@ def extract(path, entry, folder):
     return target
 
 
+class Detection(str):
+    """A positive AV signature, distinct from limits and operational errors."""
+
+
 def _scan(path):
     with tempfile.TemporaryFile() as out:
         code, error = worker(path, "scan", out, 4 << 30)
@@ -279,7 +283,12 @@ def _scan(path):
     if code == 0 and output == "/input: OK" and not error:
         return ""
     if code == 1 and "FOUND" in output:
-        return "ClamAV flagged " + output.removeprefix("/input: ")[:180]
+        name = output.removeprefix("/input: ")
+        message = "ClamAV flagged " + name[:180]
+        if (not output.startswith("/input: ") or not name.endswith(" FOUND")
+                or name.startswith(("Heuristics.", "Encrypted.")) or error):
+            return message
+        return Detection(message)
     return (
         "Incomplete ClamAV scan. "
         + (error or output or "Check signature updates.")[:240]
@@ -383,7 +392,8 @@ def scan(path, job):
                     warnings.append("Archive disguised as a game.")
         except (OSError, ValueError, subprocess.SubprocessError):
             warnings.append(label + " check incomplete.")
-    return " ".join(x for x in warnings if x)
+    report = " ".join(x for x in warnings if x)
+    return Detection(report) if isinstance(warnings[0], Detection) else report
 
 
 class PublicHTTPS(http.client.HTTPSConnection):
@@ -591,9 +601,10 @@ def fetch_cover(game):
 
 
 def save_cover(destination, data):
-    from tempfile import NamedTemporaryFile
-
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=destination.parent, delete=False) as file:
-        file.write(data)
-    Path(file.name).replace(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+        image = Path(work) / "artwork"
+        image.write_bytes(data)
+        if scan(image, {}):
+            raise ValueError("Artwork failed protection checks.")
+        image.replace(destination)

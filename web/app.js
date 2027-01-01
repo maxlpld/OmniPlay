@@ -433,7 +433,7 @@ function feature(g) {
     ? `<div class="kicker">${esc(label(g))}${g.seconds ? `<span>${icon("clock")}${esc(elapsed(g))}</span>` : ""}</div><h1>${esc(pretty(g))}</h1>
    <div class="actions"><button class="launch" data-play="${g.id}" ${catalog(g) ? "disabled" : ""}>${icon("play")}${playLabel(g)}</button>
    <button class="circle" data-game="${g.id}" title="Game options" aria-label="Game options">${icon("dots")}</button></div>`
-    : `<div class="kicker">Welcome to OMNIS</div><h1>Your games.<br>Your console.</h1><div class="actions"><button class="launch" data-go="import">${icon("plus")}Import games</button><button data-demo>Try arcade demo</button></div>`;
+    : `<div class="kicker">Welcome to OMNIS</div><h1>Add your<br>first game.</h1><div class="actions"><button class="launch" data-pick="file">${icon("plus")}Choose game</button><button data-get-link>Download game</button></div>`;
   document
     .querySelectorAll("[data-feature]")
     .forEach((b) =>
@@ -450,8 +450,8 @@ function home() {
     ${
       games.length
         ? `<button class="add" data-go="import" aria-label="Import games">${icon("plus")}</button>`
-        : `<button data-beacon>${icon("play")}Play Beacon<small>Game Boy Advance</small></button>
-    <button data-panel="bluetooth">${icon("pad")}Pair a controller<small>Bluetooth</small></button><button data-go="engines">${icon("chip")}Game engines<small>Setup and downloads</small></button>`
+        : `<button data-beacon>${icon("play")}Add Beacon<small>Included GBA game</small></button>
+    <button data-panel="bluetooth">${icon("pad")}Pair a controller<small>Bluetooth</small></button><button data-demo>${icon("play")}Try arcade demo<small>No downloads needed</small></button>`
     }</div></div>`;
   feature(games.find((g) => g.id === selection) || games[0]);
   $(".rail").addEventListener(
@@ -938,10 +938,27 @@ function render() {
     main.innerHTML =
       head(
         "Import",
-        "Add games to your library from this device or a direct link.",
-      ) +
-      '<div class="import-grid">' +
-      `<div class="panel"><h2>Game files</h2><p class="muted">ClamAV, YARA and file type checks run on every import. OMNIS copies single games and unpacks ZIP, 7z, RAR and tar archives in isolation. Keep multi-file games together.</p><div class="field"><label for="path">Game file or folder path</label><div class="inputrow"><input id="path" placeholder="/home/you/Games/example.gba"><button data-pick="file">File…</button><button data-pick="folder">Folder…</button></div></div><div class="field"><label for="system">Console</label><select id="system">${options()}</select></div><div class="actions"><button class="primary" data-import="file">Import file</button><button data-import="folder">Scan folder</button></div><p id="importResult" class="muted"></p></div><div class="panel"><h2>Inbox</h2><p>Scanned on console startup · ${esc(state.inbox)}</p><div class="actions"><button data-inbox>Scan inbox</button><button data-beacon>Add Beacon</button></div><h3>Private downloads</h3><button data-brave>Open private Brave</button><p class="muted">Temporary session · finish downloading before closing. Only files that pass every check can be imported.</p><h3>Direct download</h3><p class="muted">Use a trusted HTTPS link to a single game you have permission to download. Single games and archives are supported.</p><div class="field"><input id="url" placeholder="https://example.org/game.gba"><input id="sha" placeholder="Optional SHA-256 checksum"><button data-download>Download and check</button></div><p id="job">${esc(state.job?.message)}</p></div><div class="panel" id="review">${review()}</div></div>`;
+        "Choose a file or paste a link. OMNIS checks it and selects the emulator.",
+      ) + `<div class="import-grid">
+      <section class="panel"><h2>On this device</h2>
+      <p class="muted">Choose a game or an archive containing one game. Originals stay on your device.</p>
+      <div class="actions"><button class="primary" data-pick="file">${icon("plus")}Choose game</button>
+      <button data-pick="folder">Add folder</button></div>
+      <p id="importResult" role="status"></p>
+      <details><summary>More options</summary>
+      <div class="field"><label for="system">Console</label><select id="system">${options()}</select>
+      <label for="path">File or folder path</label><input id="path" placeholder="/home/you/Games/example.gba">
+      <label><input type="checkbox" id="ask-original"> Offer to delete the original after copying</label>
+      <div class="actions"><button data-import="file">Import file</button><button data-import="folder">Scan folder</button></div>
+      <small>${esc(state.inbox)}</small><button data-inbox>Scan inbox</button></div></details>
+      <button data-beacon>Add Beacon · included game</button></section>
+      <section class="panel"><h2>Download a game</h2>
+      <p class="muted">Use a trusted HTTPS link for a game you have permission to download. Up to 1,800 MiB.</p>
+      <div class="field"><input aria-label="Game download link" type="url" id="url" placeholder="https://example.org/game.gba">
+      <details><summary>Verify a checksum</summary><input aria-label="SHA-256" id="sha" placeholder="Optional SHA-256"></details>
+      <button class="primary" data-download>Download and check</button>
+      <button data-brave>Browse in private Brave</button></div><p id="job">${esc(state.job?.message)}</p></section>
+      <div class="panel" id="review">${review()}</div></div>`;
   } else if (view === "settings") settings();
 }
 function preferenceSelect(id, title, options, current) {
@@ -1200,7 +1217,10 @@ async function picked(path) {
     $("#exe").value = path;
   } else {
     closeModal();
-    $("#path").value = path;
+    await beginImport(pickerMode === "folder" ? "scan" : "import", {
+      path, system: $("#system")?.value || "auto",
+      ask_original: !!$("#ask-original")?.checked,
+    });
   }
 }
 let overrideId;
@@ -1395,7 +1415,6 @@ function importStatus(job) {
     if (!q || question || (modal.open && !$("#copyStatus"))) return;
     question = q;
     const titles = {
-      warning: "Review this file",
       stored: "Game saved",
       erase: "Delete the original?",
       system: "Choose a console",
@@ -1406,13 +1425,11 @@ function importStatus(job) {
       keep: "Keep original",
       delete: "Delete original…",
       erase: "Delete permanently",
-      override: "Import anyway",
     };
     openModal(`<div class="eyebrow">Import · OMNIS</div><h2>${titles[q.kind]}</h2>
       <p><bdi>${esc(q.path)}</bdi></p>
       <p>${esc(q.message)}</p>
-      ${q.kind === "warning" ? '<p class="muted">If you are unsure, skip this file. Scanning and isolation cannot guarantee safety.</p>' : ""}
-      <div class="actions">${q.actions.map((a, i) => `<button class="${i === 0 ? "primary" : ["delete", "erase", "override"].includes(a) ? "danger" : ""}" data-decision="${esc(a)}">${esc(labels[a] || state.systems[a] || a)}</button>`).join("")}</div>`);
+      <div class="actions">${q.actions.map((a, i) => `<button class="${i === 0 ? "primary" : ["delete", "erase"].includes(a) ? "danger" : ""}" data-decision="${esc(a)}">${esc(labels[a] || state.systems[a] || a)}</button>`).join("")}</div>`);
     $("#modalBody button").focus();
     return;
   }
@@ -1421,10 +1438,21 @@ function importStatus(job) {
   if (progressJob === job.id) {
     progressJob = "";
     if ($("#copyStatus")) closeModal();
-    if (job.game && ["import", "brave", "download"].includes(job.kind))
-      go("library");
+    if (job.game && ["import", "brave", "download"].includes(job.kind)) {
+      selection = job.game;
+      go("home");
+      const g = game(job.game);
+      if (g) {
+        openModal(`<div class="eyebrow">${esc(label(g))}</div><h2>${esc(pretty(g))}</h2>
+          <p>${esc(job.message)}</p><div class="actions">
+          ${catalog(g) ? "<p>Library entry only. Playback is unavailable.</p>" : `<button class="primary" data-play="${g.id}">${playLabel(g)}</button>`}
+          <button data-go="import">Add another</button><button data-go="library">Library</button></div>`);
+      }
+    }
     if (job.game && ["beacon", "store", "recheck"].includes(job.kind))
       details(job.game);
+    if (!job.game && ["import", "brave", "download", "beacon"].includes(job.kind))
+      openModal(`<h2>Game not added</h2><p>${esc(job.message)}</p><button class="primary" data-go="import">Choose another game</button>`);
   }
   if ($("#importResult")) $("#importResult").textContent = job.message;
   if (job.kind !== "startup" || job.message !== "0 added · 0 skipped")
@@ -1452,11 +1480,22 @@ async function play(id, cold = false, player = null) {
   }
   try {
     if (!player && state.players?.length > 1) return choosePlayer(id, cold);
+    if (game(id)?.system !== "steam") {
+      openModal('<div class="eyebrow">Before play</div><h2>Checking game</h2><progress></progress><p id="launch-step">Scanning files in isolation…</p>');
+    }
+    const timer = setInterval(async () => {
+      if (!$("#launch-step")) return;
+      try {
+        const s = await api("status");
+        const line = $("#launch-step");
+        if (line) line.textContent = s.install?.running ? s.install.engine : s.job?.message || "Starting game…";
+      } catch {}
+    }, 900);
     const result = await api("play", {
       id,
       cold,
       player: player || state.player,
-    });
+    }).finally(() => clearInterval(timer));
     if (result.steam) {
       closeModal();
       await refresh(true);
@@ -1468,8 +1507,9 @@ async function play(id, cold = false, player = null) {
       return;
     }
   } catch (e) {
+    await refresh(true).catch(() => {});
     openModal(
-      `<h2>Launch help</h2><p>${esc(e.message)}</p><button data-go="engines">Open engines</button>`,
+      `<h2>Couldn’t start game</h2><p>${esc(e.message)}</p><div class="actions">${game(id) ? `<button data-play="${id}">Try again</button>` : ""}<button data-go="import">Add game</button><button data-go="home">Home</button></div>`,
     );
     return;
   }
@@ -1781,7 +1821,10 @@ document.addEventListener(
     } else if (d.store) {
       await beginImport("store", { id: d.store });
     } else if (d.play) await play(d.play);
-    else if (d.pick) await browse(d.pick);
+    else if (d.getLink !== undefined) {
+      go("import");
+      $("#url").focus();
+    } else if (d.pick) await browse(d.pick);
     else if (d.import) {
       const path = $("#path").value.trim(),
         system = $("#system").value;
@@ -1789,6 +1832,7 @@ document.addEventListener(
       await beginImport(d.import === "file" ? "import" : "scan", {
         path,
         system,
+        ask_original: $("#ask-original").checked,
       });
     } else if (d.refreshEngines !== undefined) await refreshEngines();
     else if (d.install) {
@@ -1860,7 +1904,7 @@ document.addEventListener(
 function focusMove(dx, dy) {
   const root = modal.open ? modal : pausedId ? $("#quick") : document;
   const items = [
-    ...root.querySelectorAll("button:not([disabled]),input,select"),
+    ...root.querySelectorAll("button:not([disabled]),input,select,summary"),
   ].filter((e) => e.getClientRects().length && e.offsetWidth > 0);
   if (!items.length) return;
   const current = document.activeElement;
@@ -2173,11 +2217,12 @@ function startDemo() {
       vy += (by - ai - 35) * 0.04;
     }
     if (x < 0 || x > 560) {
-      if (x < 0) other++;
+      const missedLeft = x < 0;
+      if (missedLeft) other++;
       else score++;
       x = 280;
       by = 160;
-      vx = x < 0 ? -3.5 : Math.random() > 0.5 ? 3.5 : -3.5;
+      vx = missedLeft ? -3.5 : 3.5;
       vy = 2.3;
     }
     ctx.fillStyle = "#101014";

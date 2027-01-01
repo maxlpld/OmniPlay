@@ -12,11 +12,11 @@ For Ubuntu 26.04 x86-64 with Universe enabled, close the previous app and run th
 curl -fsSL https://github.com/maxlpld/OmniPlay/releases/latest/download/install-desktop.sh | bash
 ```
 
-The installer downloads and verifies the release in a temporary directory, installs system dependencies, and opens OMNIS for first-run emulator setup. Use `| bash -s -- --autostart` for fullscreen launch at graphical login. Start OMNIS later from Applications → OMNIS. Reinstalling keeps your library, games and saves.
+For a fresh install or upgrade from 0.10, run the command once. Keep the terminal open while OMNIS installs the native cores and private Flatpaks. Setup checks the scanner, plays 120 frames of Beacon in a temporary sandbox and checks for a save state. It opens OMNIS after those checks pass. Existing games and saves stay in place.
 
-**Upgrading to 0.9.0** Run the command above once, even if you updated inside OMNIS. It installs Bubblewrap, ClamAV, FreshClam, libarchive, YARA, file, Podman, crun, uidmap and the virtual display. Allow time for the first antivirus signature update. Skip imports until all checks are available.
+Choose **Choose game** on Home or **+ → Choose game**, pick a file, then press **Play**. For a trusted HTTPS link choose **Download game** or use private Brave. Folder selection starts a batch import. Use More options for manual paths, console selection and optional original deletion. The default keeps originals.
 
-## Players and shared games
+## Players## Players and shared games
 
 Select your portrait or open **Settings → Players**. Choose a name and one of six portraits or a photo from your device. Edit a player to rename them or switch the active player. One player launches immediately. With two or more, choose who is playing each time you launch a game.
 
@@ -52,11 +52,11 @@ In **Settings → DS & 3DS**, choose **ASUS ROG Ally** or **Other Linux handheld
 - **Extended desktop:** Choose **Top on TV · touch on handheld** or **Both screens on TV**. Connect the TV and choose Extend in Linux before launching. Charging and mirrored displays do not trigger split mode. If your desktop uses generic display names or has multiple external outputs, choose the TV connector in Settings. Exit the game before docking, undocking or switching the layout.
 - **Engines:** Split mode uses standalone melonDS 1.x or Azahar and X11/XWayland with XRandR and an EWMH window manager. Pure Wayland or a compositor which rejects automatic window placement can fall back to a single display or require manually moving the windows. Previously played RetroArch DS games keep their runner and save path. Select standalone melonDS from the game's runner menu when you want split mode. Standalone and RetroArch saves are stored separately. Native melonDS needs a generated TOML configuration first. Use current Flathub builds for the tested configuration format. OMNIS requests software rendering for split melonDS sessions to avoid the [second OpenGL context startup hang](https://github.com/melonDS-emu/melonDS/issues/2708). Other sessions use your saved renderer. Emulator-specific overrides may affect layouts.
 
-## First launch
+## Automatic emulator setup
 
-RetroArch and native cores for Game Boy, GBC, GBA, NES and SNES come from APT. Inside OMNIS the main queue installs missing packages from the stable Flathub catalog for this user. The setup progress bar counts completed packages. Games already installed can be played while setup continues. Select **Settings → Engines → Set up engines** to retry. Optional standalone packages such as Flycast use the Install button.
+Setup installs RetroArch and available native cores from APT, then the private Flathub queue below plus mGBA, Snes9x and Flycast. Unavailable packages retry once. The installed launcher retries missing approved standalone packages when needed. Settings → Engines has the installation log and manual controls.
 
-| Console | First-run download |
+| Console | Installed during setup |
 | --- | --- |
 | N64, DS, 3DS | RMG, melonDS, Azahar |
 | GameCube, Wii, Wii U | Dolphin, Cemu |
@@ -147,12 +147,14 @@ OMNIS uses the system Brave binary at `/opt/brave.com/brave/brave` if present. K
 
 ## Import checks and isolation
 
-Choose **+ → File** and select a game or an archive containing one complete game. ZIP, 7z, RAR, tar, tar.gz, tar.bz2 and tar.xz are supported when libarchive can read them. Archive folders are flattened. The importer streams only the selected game to private staging, never runs archive contents, and warns about additional files. It refuses links, unsafe paths, encrypted entries, ambiguous collections and archives exceeding expansion or entry limits. Keep the original media for split images and sets with multiple tracks.
+Choose **+ → Choose game** and select a game or an archive containing one complete game. ZIP, 7z, RAR, tar, tar.gz, tar.bz2 and tar.xz are supported when libarchive can read them. Archive folders are flattened. The importer streams only the selected game to private staging, never runs archive contents, and rejects additional files. It refuses links, unsafe paths, encrypted entries, ambiguous collections and archives exceeding expansion or entry limits. Keep the original media for split images and sets with multiple tracks.
 
-ClamAV checks local signatures, YARA runs a small set of bundled rules for common executable and script patterns, and file identifies suspicious content types. These checks cover new imports, folder scans, Beacon, linked tracks, copied sidecars and older games moved with **Copy to OMNIS**. Archives and extracted games are checked separately. For local files above 1800 MiB OMNIS attempts overlapping sections and warns about limited coverage. Use **Library → game → Check files** to rescan an earlier entry. A failed rescan blocks playback. A matching SHA-256 confirms the stored bytes match the recorded copy. It cannot certify the original.
+ClamAV checks local signatures, YARA runs a small set of bundled rules for common executable and script patterns, and file identifies suspicious content types. These checks cover new imports, folder scans, Beacon, linked tracks, copied sidecars and older games moved with **Copy to OMNIS**. Archives and extracted games are checked separately. Files over 1800 MiB cannot pass full verification. This also blocks playback of previously imported large images. Use **Library → game → Check files** to rescan an earlier entry. A failed rescan blocks playback. A matching SHA-256 confirms the stored bytes match the recorded copy. It cannot certify the original.
 
-- **Skip import** leaves the file alone. Use this when in doubt. **Import anyway** accepts the risk and records scan warnings in game details. Structural extraction failures cannot be overridden.
-- After copying, **Keep original** is the default. **Delete original** asks for a second confirmation, rechecks the copy and permanently unlinks the selected source. This bypasses Trash. It does not securely wipe media or remove additional files. For flagged files, confirming deletion before import discards the original without saving a game.
+- Every emulated launch checks the game and companion files again. Warnings, stale databases, scan limits and missing tools block playback. There is no override. New cover and portrait imports also pass through the scanner.
+- Failed imports discard private staging and download folders. A positive ClamAV signature on a registered stored game triggers removal of the managed copy and retention of progress. Heuristics and errors block without purging stored data. External originals and linked games remain untouched. Remove suspicious external files separately. Steam runs outside these checks.
+- Optional original deletion requires a second confirmation and verification of the stored copy. This bypasses Trash.
+
 - Scanning and extraction use Bubblewrap, read-only inputs, a private temporary filesystem, system call restrictions and resource limits. A failed sandbox cannot trigger extraction or native playback on the host. Native games get read-only access to the title, required components and system resources. Saves and the player profile remain writable. Native standalone emulators now use private profiles under `engines/profiles`. Existing native settings, BIOS files and saves may need migration. Flatpak uses its own sandbox. Some folder-based titles, multiplayer services, device access and accessories may require additional support.
 - These boundaries reduce risk. They cannot protect against every exploit, especially through shared X11, graphics, audio, input, kernel or emulator interfaces. Keep the OS, emulators and signatures current. Keep backups. Cover lookups and software updates use the network independently of the player.
 

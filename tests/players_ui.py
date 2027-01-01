@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as work:
         url = proc.stdout.readline().strip().split("Open: ", 1)[1]
         with sync_playwright() as runtime:
             browser = runtime.chromium.launch(
-                executable_path=shutil.which("chromium"), headless=True
+                executable_path=shutil.which("google-chrome") or shutil.which("chromium"), headless=True
             )
             page = browser.new_page(viewport={"width": 1280, "height": 720})
             page.set_default_timeout(4500)

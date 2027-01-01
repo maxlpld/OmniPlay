@@ -324,6 +324,9 @@ ENGINES["shadps4"] = (
     "PS4 · experimental · installed game required",
 )
 DEFAULTS = (
+    "flycast",
+    "mgba",
+    "snes9x",
     "mupen",
     "melonds",
     "azahar",

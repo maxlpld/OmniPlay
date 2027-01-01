@@ -104,7 +104,8 @@ class PlaySettingsTests(unittest.TestCase):
             [10, 12],
         )
 
-    def test_wii_overrides_precede_exec_value(self):
+    @patch("downloads.scan", return_value="")
+    def test_wii_overrides_precede_exec_value(self, scan):
         with tempfile.TemporaryDirectory() as work:
             lib = Library(Path(work, "lib"))
             game = Path(work, "game.wbfs")

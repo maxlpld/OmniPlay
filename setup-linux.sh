@@ -8,6 +8,7 @@ if [[ ${1:-} == --no-launch ]]; then
   launch=false
   shift
 fi
+echo "[1/4] Installing system and protection tools…"
 sudo apt-get update
 packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez libsdl2-2.0-0 libxres1)
 packages+=(bubblewrap clamav clamav-freshclam libarchive-tools)
@@ -15,18 +16,19 @@ packages+=(podman crun uidmap file yara xvfb x11-xkb-utils libxtst6 ca-certifica
 if ! /usr/bin/python3 -c 'import managed,sys; sys.exit(not managed.BUNDLED_BRIDGE)' 2>/dev/null; then
     packages+=(gcc libc6-dev)
 fi
-engines=(retroarch libretro-mgba libretro-nestopia libretro-snes9x)
-for extra in retroarch-assets retroarch-joypad-autoconfig libretro-core-info libretro-genesisplusgx libretro-desmume libretro-mupen64plus-next; do
-  if apt-cache show "$extra" 2>/dev/null | grep '^Package:' >/dev/null; then
+engines=(retroarch libretro-mgba libretro-nestopia)
+for extra in libretro-snes9x retroarch-assets retroarch-joypad-autoconfig libretro-core-info libretro-genesisplusgx libretro-desmume libretro-mupen64plus-next libretro-stella libretro-handy libretro-mednafen-pce-fast libretro-pcsx-rearmed; do
+  if LC_ALL=C apt-cache policy "$extra" 2>/dev/null | grep -E 'Candidate: [^(]' >/dev/null; then
     engines+=("$extra")
   fi
 done
 sudo apt-get install -y "${packages[@]}"
 if ! systemctl is-active --quiet clamav-freshclam; then
-    sudo freshclam || echo "OMNIS will warn until ClamAV signatures are ready."
+    sudo freshclam || echo "Waiting for antivirus updates…"
 fi
 /usr/bin/python3 -c 'from PyQt6.QtWebEngineWidgets import QWebEngineView'
 
+echo "[2/4] Preparing the private browser and native emulators…"
 engine_store="$HOME/.local/share/omniplay/engines"
 install -d -m 700 "$engine_store"
 staging=$(mktemp -d "$engine_store/.native-XXXXXX")
@@ -76,6 +78,24 @@ fi
 rm -rf -- "$staging"
 trap - EXIT
 /usr/bin/python3 -c 'from pathlib import Path; import managed; managed.bridge_path(Path.home()/".local/share/omniplay")'
+echo "[3/4] Installing console support. This can take several GB…"
+/usr/bin/python3 provision.py
+echo "[4/4] Testing protection on the included Beacon game…"
+/usr/bin/python3 - <<'CHECK'
+from pathlib import Path
+import downloads, time
+for attempt in range(31):
+    warning = downloads.scan(Path("extras/Beacon.gba").resolve(), {})
+    if not warning:
+        break
+    if attempt == 30 or "ClamAV" not in warning or "flagged" in warning:
+        raise SystemExit("Protection test failed. " + warning + " Retry the installer after correcting this problem.")
+    if attempt == 0:
+        print("Waiting for the first antivirus database update…", flush=True)
+    time.sleep(10)
+CHECK
+echo "Checking GBA playback in a disposable session…"
+/usr/bin/python3 -c 'from provision import smoke; smoke()'
 bash install.sh "$@"
 touch "$HOME/.local/share/omniplay-app/.provision"
 if [[ $launch == true ]]; then

@@ -8,12 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
     rom = path / "Example Game.gba"
-    rom.write_bytes(b"MZplaceholder")
+    shutil.copy(ROOT / "extras/Beacon.gba", rom)
     import zipfile
 
     second = path / "Second Game.zip"
     with zipfile.ZipFile(second, "w") as archive:
-        archive.writestr("dir/Second Game.gba", b"placeholder")
+        archive.write(rom, "dir/Second Game.gba")
     dummy = path / "dummy"
     dummy.write_text("#!/bin/sh\nsleep 30\n")
     dummy.chmod(0o755)
@@ -33,45 +33,41 @@ with tempfile.TemporaryDirectory() as tmp:
         url = proc.stdout.readline().strip().split("Open: ", 1)[1]
         with sync_playwright() as p:
             browser = p.chromium.launch(
-                executable_path=shutil.which("chromium")
-                or shutil.which("google-chrome"),
+                executable_path=shutil.which("google-chrome")
+                or shutil.which("chromium"),
                 headless=True,
                 args=["--no-sandbox"],
             )
             page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(90000)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url)
-            page.get_by_role("button", name="Try arcade demo").click()
+            page.get_by_role("button", name=re.compile("Try arcade demo")).click()
             page.locator("#arcade").wait_for()
             page.wait_for_timeout(250)
             page.get_by_role("button", name="Close", exact=True).click()
             assert not page.locator("dialog").is_visible()
             page.locator("nav [data-view=import]").click()
+            page.locator("summary").first.click()
             page.locator("#path").fill(str(rom))
             page.get_by_role("button", name="Import file").click()
-            page.locator("[data-decision=override]").click()
-            page.locator("[data-decision=keep]").click()
+            page.locator("dialog [data-play]").wait_for()
+            page.locator("dialog [data-go=library]").click()
             page.locator("[data-game]").wait_for()
             page.locator("[data-game]").first.click()
             page.locator("dialog strong", has_text="Stored in OMNIS").wait_for()
             rom.unlink()
             page.locator("#closeModal").click()
             page.locator("nav [data-view=import]").click()
+            page.locator("summary").first.click()
+            page.locator("#ask-original").check()
             page.locator("#path").fill(str(second))
             page.get_by_role("button", name="Import file").click()
-            for _ in range(2):
-                button = page.locator(
-                    "[data-decision=override],[data-decision=delete]"
-                ).first
-                button.wait_for()
-                if button.get_attribute("data-decision") == "override":
-                    button.click()
-                else:
-                    break
             page.locator("[data-decision=delete]").click()
             assert second.exists()
             page.locator("[data-decision=erase]").click()
+            page.locator("dialog [data-go=library]").click()
             page.get_by_role("button", name=re.compile("Second Game")).wait_for()
             page.get_by_role("button", name=re.compile("Second Game")).click()
             page.locator("dialog strong", has_text="Stored in OMNIS").wait_for()

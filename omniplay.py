@@ -390,22 +390,6 @@ class Console:
             source.unlink()
         return True
 
-    def warning(self, source, snapshot, message, *, proceed=True, erase=True):
-        if self.job.get("strict"):
-            raise Skipped("Download blocked · " + message)
-        actions = ["skip"]
-        if proceed:
-            actions.append("override")
-        with self.lock:
-            if erase and self.disposable(source):
-                actions.append("delete")
-        answer = self.ask("warning", source, message, actions)
-        if answer == "override" and proceed:
-            return
-        if answer == "delete" and self.erase(source, snapshot):
-            raise Skipped("Original deleted. Game skipped.")
-        raise Skipped("Game skipped. Original kept.")
-
     def ingest(self, path, system="auto", *, store=None, quarantine=None):
         source = Path(path).expanduser().absolute()
         snapshot = identity(source)
@@ -441,7 +425,7 @@ class Console:
         base.chmod(0o700)
         alerts = []
 
-        def check(file, label, erasable=False):
+        def check(file, label):
             warning = downloads.scan(file, self.job)
             with file.open("rb") as f:
                 if (
@@ -456,18 +440,16 @@ class Console:
                     )
             if warning:
                 message = label + " · " + warning
-                self.warning(source, snapshot, message, erase=erasable)
-                alerts.append(message)
+                raise Skipped("Import blocked · " + message)
 
         copy = packed or can_copy(source)
-        single = True
         with tempfile.TemporaryDirectory(dir=base, prefix=".checking-") as work:
             folder = Path(work) / "title"
             folder.mkdir(mode=0o700)
             if packed:
-                container = Path(work) / ("source" + source.suffix)
+                container = Path(work) / source.name
                 verified_copy(source, container, self.job)
-                check(container, "Archive", True)
+                check(container, "Archive")
                 self.job["message"] = "Inspecting archive…"
                 try:
                     entry, count = downloads.inspect_archive(container)
@@ -482,25 +464,18 @@ class Console:
                     ):
                         raise ValueError("This title requires separate game files.")
                     if count > 1:
-                        single = False
-                        warning = f"Archive has {count} files. Only {entry[1]} will be extracted. Other files will be ignored. Keep the archive."
-                        self.warning(source, snapshot, warning, erase=False)
+                        raise Skipped("Import blocked · Choose an archive containing only the game.")
                     self.job["message"] = "Extracting in isolation…"
                     candidate = downloads.extract(container, entry, folder)
                 except Skipped:
                     raise
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                    self.warning(
-                        source,
-                        snapshot,
-                        "Extraction blocked. " + str(exc),
-                        proceed=False,
-                    )
-                check(candidate, "Extracted game", single)
+                    raise Skipped("Extraction blocked. " + str(exc)) from exc
+                check(candidate, "Extracted game")
             elif copy:
                 candidate = folder / source.name
                 verified_copy(source, candidate, self.job)
-                check(candidate, "Game", True)
+                check(candidate, "Game")
                 for ext in (
                     ()
                     if quarantine
@@ -631,7 +606,7 @@ class Console:
                     raise
                 self.lib.index[str(candidate), system] = game
                 self.lib.index[str(source), system] = game
-                ask = not quarantine and copy and single and self.disposable(source)
+                ask = self.job.get("ask_original") and not quarantine and copy and self.disposable(source)
             if ask:
                 sync_folder(self.lib.path)
                 self.job["message"] = "Game stored in OMNIS"
@@ -789,13 +764,15 @@ class Console:
             ],
         )
 
-    def remove_game(self, g, mode):
-        """Only delete registered OMNIS directories, after explicit confirmation."""
+    def remove_game(self, g, mode, *, detected=False):
+        """Remove a registered title. AV cleanup can only retain progress."""
+        if detected and mode != "keep":
+            raise ValueError("Invalid cleanup mode.")
         lib = self.lib
         if (
             self.active
             or self.browser
-            or self.job.get("running")
+            or (self.job.get("running") and not detected)
             or self.uninstall_mode
         ):
             raise ValueError("Finish the current session first.")
@@ -1025,15 +1002,18 @@ class Console:
         files = game_files(p)
         marks = {str(f): list(identity(f)) for f in files}
         alerts = []
+        detected = False
         for f in files:
             self.job["file"] = f.name
             warning = downloads.scan(f, self.job)
             if warning:
                 alerts.append(f.name + " · " + warning)
+                detected |= isinstance(warning, downloads.Detection) and f == p
         checksum = digest(p) if g.get("source") else None
         if g.get("sha256") and checksum != g["sha256"]:
             alerts.append("Stored game checksum changed. Restore a trusted copy.")
         if marks != {str(f): list(identity(f)) for f in game_files(p)}:
+            detected = False
             alerts.append("File changed during verification.")
         with self.lock:
             if alerts:
@@ -1047,6 +1027,10 @@ class Console:
                 else:
                     g["linked_files"] = marks
             self.lib.save()
+            if detected and g.get("source") and g.get("sha256") and not self.active:
+                if list(identity(p)) == marks[str(p)] and self.lib.game(g["id"]) is g:
+                    self.remove_game(g, "keep", detected=True)
+                    return "Playback blocked · Infected OMNIS copy removed. Saves retained."
         return "Playback blocked · " + alerts[0] if alerts else "File checks passed"
 
     def start_import(self, kind, data, temp=None):
@@ -1070,7 +1054,7 @@ class Console:
             self.job = dict(
                 id=uuid.uuid4().hex,
                 kind=kind,
-                strict=kind in ("brave", "download"),
+                ask_original=kind == "import" and data.get("ask_original") is True,
                 running=True,
                 message="Checking files…",
                 copying=store["id"] if store else None,
@@ -1082,7 +1066,8 @@ class Console:
                 system = data.get("system", "auto")
                 if kind == "recheck":
                     message = self.recheck(store)
-                    job["game"] = store["id"]
+                    if self.lib.game(store["id"]):
+                        job["game"] = store["id"]
                 elif kind in ("scan", "inbox", "startup"):
                     result = self.lib.scan(
                         data["path"] if kind == "scan" else self.inbox,
@@ -1182,13 +1167,14 @@ class Console:
             def fetch():
                 try:
                     data = downloads.fetch_cover(request)
-                    with self.lock:
-                        if (
-                            data
-                            and not self.uninstall_mode
-                            and self.cover_jobs.get(gid) is request
-                        ):
-                            downloads.save_cover(cache, data)
+                    if data:
+                        with tempfile.TemporaryDirectory(dir=self.lib.path) as work:
+                            checked = Path(work) / "checked"
+                            downloads.save_cover(checked, data)
+                            with self.lock:
+                                if not self.uninstall_mode and self.cover_jobs.get(gid) is request:
+                                    cache.parent.mkdir(parents=True, exist_ok=True)
+                                    checked.replace(cache)
                 except (OSError, ValueError):
                     pass
                 finally:
@@ -1406,6 +1392,57 @@ class Console:
         ]
 
     def play(self, gid, cold=False, player=None):
+        # Do not hold the UI lock while scanning or downloading missing support.
+        with self.lock:
+            self.reap()
+            if self.active or self.job.get("running") or self.browser or self.uninstall_mode:
+                raise ValueError("Finish the current session first.")
+            if self.updates.asset and self.updates.info["phase"] in ("working", "restart"):
+                raise ValueError("Update in progress.")
+            if not player and len(self.lib.db["players"]) == 1:
+                player = self.player
+            self.validate_player(player)
+            if gid in self.steam_games:
+                return self.steam_action(gid, "play", player)
+            g = self.lib.game(gid)
+            if not g:
+                raise ValueError("Game not found.")
+            if g["system"] in ("xone", "series", "ps5", "switch2", "vita"):
+                raise ValueError("Catalog only. No playback adapter in this version.")
+            p = Path(g["path"])
+            if not p.is_file():
+                raise ValueError("Game missing. Reconnect its storage.")
+            files = game_files(p)
+            if g.get("linked_files") and not g.get("source") and g["linked_files"] != {
+                str(f): list(identity(f)) for f in files
+            }:
+                raise ValueError("Linked files changed. Choose Check files in game details.")
+            ticket = self.job = dict(kind="launch", running=True, message="Scanning game…")
+        try:
+            result = self.recheck(g)
+            if result != "File checks passed":
+                raise ValueError(result)
+            key = SYSTEMS[g["system"]][1]
+            available = {g["system"]} if managed.locate(g["system"], self.lib.path) else set()
+            if (self.route(g, available) != "managed" and key in INSTALLABLE
+                    and key not in self.lib.db["overrides"]
+                    and not resolve(key, {}, flatpaks(), self.private_apps())[0]
+                    and ROOT == Path.home() / ".local/share/omniplay-app"):
+                self.job["message"] = "Preparing " + ENGINES[key][0]
+                self.provision.start(key)
+                while self.provision.busy():
+                    time.sleep(.2)
+                if self.provision.info["failed"]:
+                    raise ValueError("Could not install " + ENGINES[key][0] + ". Check your connection and press Play to retry.")
+            with self.lock:
+                self.job["running"] = False
+                return self._launch(gid, cold, player)
+        finally:
+            with self.lock:
+                if self.job is ticket:
+                    self.job = {}
+
+    def _launch(self, gid, cold=False, player=None):
         self.reap()
         if self.job.get("running") or self.browser:
             raise ValueError("Wait for the import to finish.")
@@ -1893,6 +1930,8 @@ def handler(console, token):
                     return self.reply(200, {})
                 if path == "/api/steam-connect":
                     return self.reply(200, console.steam_connect(d))
+                if path == "/api/play":
+                    return self.reply(200, console.play(d["id"], bool(d.get("cold")), d.get("player")))
                 if path == "/api/brave":
                     console.open_browser()
                     return self.reply(200, {})
@@ -1962,10 +2001,6 @@ def handler(console, token):
                             raise ValueError("Choose a PNG, JPEG or WebP cover.")
                         downloads.save_cover(
                             lib.path / "covers" / (game["id"] + ".custom"), data
-                        )
-                    elif path == "/api/play":
-                        result = console.play(
-                            d["id"], bool(d.get("cold")), d.get("player")
                         )
                     elif path == "/api/dismiss":
                         lib.db["ignored"].append(d["path"])

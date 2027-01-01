@@ -1,3 +1,9 @@
+# Linux 0.11.0
+
+Run the unit suite, node tests/arcade.cjs, node --check web/app.js and python3 package.py. The arcade test uses a recording canvas and synthetic keyboard and gamepad inputs. Unit tests cover blocked imports, temporary cleanup, scanner classification, linked files, retention and recovery. Synthetic reports do not measure antivirus effectiveness.
+
+For the real-engine and browser suites below install ClamAV with current signatures, YARA, file and Bubblewrap. Run tests/real_engine.py, tests/players_ui.py, tests/handheld.py and tests/browser_smoke.py. The installer uses a disposable Beacon session and requires an automatic checkpoint. On an Ubuntu target verify the private Flatpak queue, a trusted import and a new player. Check real sound, controllers, GPU and docking separately.
+
 # Linux 0.10.0
 
 Run the standard suite, then run `python3 tests/real_engine.py` with RetroArch and mGBA for two-player isolation, switching, resume and independent writes. Run `python3 tests/players_ui.py` with Playwright and Chromium for the handheld picker, storage and Steam settings. Storage and Steam tests use temporary libraries and mocked client dispatch. To test a live account, sign in with Steam, refresh, open an installed title and check that Steam owns the running game. Confirm other players use separate emulated saves after an upgrade.
@@ -12,7 +18,7 @@ The unit suite also checks incomplete scan handling, quarantine, changed files, 
 
 Run `python3 -m unittest discover -s tests` on Linux x86-64 with Python 3.11+, Bubblewrap and libarchive. Check for skipped tests on restricted systems. The safety tests exercise archive traversal, links, additional files, missing signatures, changed originals, tampered copies, decision token reuse, linked tracks and sandbox access. They use temporary fixtures.
 
-Run `python3 tests/browser_smoke.py` and `python3 tests/handheld.py` with Playwright and Chromium. These tests intentionally accept warnings only for generated test files. The browser test checks keeping the original, deleting a ZIP with explicit confirmation, and running the stored copies.
+Run `python3 tests/browser_smoke.py` and `python3 tests/handheld.py` with Playwright and Chromium. The browser test checks keeping the original, deleting a ZIP with explicit confirmation, and running the stored copies.
 
 Check the full installer on Ubuntu with current ClamAV signatures. Test a known homebrew game and a single-game archive. Verify that a missing database produces a warning, Escape keeps originals, and no extraction proceeds when Bubblewrap is unavailable. Test Flatpak game access, audio, controllers and GPU support on the target machine.
 

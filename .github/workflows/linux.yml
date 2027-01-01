@@ -22,9 +22,23 @@ jobs:
       - run: |
           python3 -m unittest discover -s tests
           node --check web/app.js
+          node tests/arcade.cjs
           for script in *.sh; do bash -n "$script"; done
           python3 package.py
           bash -n dist/install-desktop.sh
+      - name: Play Beacon and check handheld controls
+        timeout-minutes: 18
+        run: |
+          sudo apt-get install -y --no-install-recommends retroarch libretro-mgba clamav clamav-freshclam
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+          python3 -m pip install playwright
+          mkdir -p ~/.local/share/omniplay
+          python3 -c 'from provision import smoke; smoke()'
+          python3 tests/real_engine.py
+          python3 tests/players_ui.py
+          python3 tests/handheld.py
+          python3 tests/browser_smoke.py
   publish:
     needs: verify
     permissions:

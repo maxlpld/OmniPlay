@@ -144,6 +144,8 @@ class Updates:
                 self.report("working", "Verifying version " + v, 90)
                 stage(archive, dest, v, digest)
                 self.report("working", "Installing update", 96)
+                if (self.root / ".provision").exists():
+                    (dest / ".provision").touch()
                 activate(self.root, dest)
             self.report("restart", "Installed " + v + " · restarting", 100)
             time.sleep(1.5)

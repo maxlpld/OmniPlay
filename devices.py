@@ -1361,6 +1361,7 @@ def uninstall(app, mode, check_lock=True):
                     shutil.rmtree(folder)
         if mode == "keep":
             (data / "setup-v3").unlink(missing_ok=True)
+            (data / "setup-v4").unlink(missing_ok=True)
         restore_emulator_launchers()
         for path in (
             home / ".local/bin/omniplay",
