@@ -64,6 +64,34 @@ class ImportTests(unittest.TestCase):
             self.assertFalse(self.c.lib.db["games"])
             self.assertFalse(list((self.c.lib.path / "games").iterdir()))
 
+    def test_fast_play_and_manual_check(self):
+        with patch("downloads.scan", return_value="") as scan, patch.object(self.c, "_launch"):
+            game, _ = self.c.ingest(self.p)
+            scan.assert_called_once()
+            scan.reset_mock()
+            with patch("omniplay.digest") as digest:
+                self.c.play(game["id"])
+                self.c.play(game["id"])
+                scan.assert_not_called()
+                digest.assert_not_called()
+            self.c.start_import("recheck", {"id": game["id"]})
+            self.assertEqual(self.await_job()["message"], "File checks passed")
+            scan.assert_called_once()
+
+    def test_old_link_scanned_once(self):
+        game, _ = self.c.lib.add(self.p)
+        with patch("downloads.scan", return_value="") as scan, patch.object(self.c, "_launch"):
+            self.c.play(game["id"])
+            self.c.play(game["id"])
+            scan.assert_called_once()
+            self.p.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "Check files"):
+                self.c.play(game["id"])
+            scan.assert_called_once()
+            self.assertEqual(self.c.recheck(game), "File checks passed")
+            self.c.play(game["id"])
+            self.assertEqual(scan.call_count, 2)
+
     def test_positive_rescan_removes_only_managed_game(self):
         import managed
         with patch("downloads.scan", return_value=""), patch.object(self.c, "ask") as ask:
@@ -72,11 +100,13 @@ class ImportTests(unittest.TestCase):
         saved = managed.folder(self.c.lib.path, g) / "states" / "progress.auto"
         saved.parent.mkdir(parents=True)
         saved.write_bytes(b"progress")
-        with patch("downloads.scan", return_value="incomplete"), self.assertRaisesRegex(ValueError, "blocked"):
-            self.c.play(g["id"])
+        with patch("downloads.scan", return_value="incomplete"):
+            self.assertIn("blocked", self.c.recheck(g))
         self.assertTrue(Path(g["path"]).is_file())
-        with patch("downloads.scan", return_value=downloads.Detection("signature")), self.assertRaisesRegex(ValueError, "removed"):
+        with self.assertRaisesRegex(ValueError, "blocked"):
             self.c.play(g["id"])
+        with patch("downloads.scan", return_value=downloads.Detection("signature")):
+            self.assertIn("removed", self.c.recheck(g))
         self.assertFalse(Path(g["path"]).parent.exists())
         self.assertTrue(self.p.is_file())
         self.assertEqual(saved.read_bytes(), b"progress")

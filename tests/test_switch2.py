@@ -43,7 +43,7 @@ class Switch2(unittest.TestCase):
             self.console, "_launch"
         ) as launch:
             self.console.play(g["id"])
-            self.assertTrue(self.scan.called)
+            self.scan.assert_not_called()
             install.assert_called_once()
             self.assertEqual(launch.call_args.kwargs["switch2_image"], image)
         cmd, mode = engines.launch_command("switch2", g["path"], {}, set(), switch2_image=image)

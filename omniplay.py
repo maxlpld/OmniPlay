@@ -998,6 +998,8 @@ class Console:
         p = Path(g["path"])
         files = game_files(p)
         marks = {str(f): list(identity(f)) for f in files}
+        if g.get("source") and len(files) != 1:
+            raise ValueError("Unexpected game companions. Restore the original single-file game.")
         alerts = []
         detected = False
         for f in files:
@@ -1419,15 +1421,23 @@ class Console:
             if not p.is_file():
                 raise ValueError("Game missing. Reconnect its storage.")
             files = game_files(p)
-            if g.get("linked_files") and not g.get("source") and g["linked_files"] != {
-                str(f): list(identity(f)) for f in files
-            }:
-                raise ValueError("Linked files changed. Choose Check files in game details.")
-            ticket = self.job = dict(kind="launch", running=True, message="Scanning game…")
+            if g.get("scan_blocked") or g.get("scan_warnings"):
+                raise ValueError("Playback blocked. Choose Check files in game details.")
+            stored = bool(g.get("source"))
+            verified = g.get("verified_file" if stored else "linked_files")
+            if verified:
+                if stored and (verified != list(identity(p)) or len(files) != 1):
+                    raise ValueError("Playback blocked. Stored game changed. Choose Check files in game details.")
+                if not stored and verified != {str(f): list(identity(f)) for f in files}:
+                    raise ValueError("Linked files changed. Choose Check files in game details.")
+            ticket = self.job = dict(kind="launch", running=True, message="Starting game…")
         try:
-            result = self.recheck(g)
-            if result != "File checks passed":
-                raise ValueError(result)
+            # Older libraries can lack a recorded import scan. Establish it once.
+            if not verified:
+                ticket["message"] = "One-time check for an older game…"
+                result = self.recheck(g)
+                if result != "File checks passed":
+                    raise ValueError(result)
             key = SYSTEMS[g["system"]][1]
             switch2_image = None
             if key == "switch2":
@@ -1510,7 +1520,7 @@ class Console:
             raise ValueError("Game missing. Reconnect its storage.")
         files = game_files(p)
         if g.get("scan_blocked") or (
-            g.get("verified_file") and g["verified_file"] != list(identity(p))
+            g.get("verified_file") and (g["verified_file"] != list(identity(p)) or len(files) != 1)
         ):
             raise ValueError("Playback blocked. Choose Check files in game details.")
         if (
@@ -1519,7 +1529,7 @@ class Console:
             and g["linked_files"] != {str(f): list(identity(f)) for f in files}
         ):
             raise ValueError(
-                "Linked files changed. Remove this entry and import again to check the files."
+                "Linked files changed. Choose Check files in game details."
             )
         if g["system"] in ("xone", "series", "ps5", "vita"):
             raise ValueError("Catalog only. No playback adapter in this version.")

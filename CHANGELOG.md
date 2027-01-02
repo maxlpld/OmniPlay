@@ -1,3 +1,7 @@
+## Linux 0.14.3
+
+Full scans run at import, download and manual Check files. Play skips repeat game scanning and hashing for unchanged files. Older games without verification records are scanned once. Changed files require a manual check.
+
 ## Linux 0.14.2
 
 - Saved website shortcuts and a public HTTPS address field in Import. All open within the private Brave sandbox using the existing broker and download checks.
