@@ -26,17 +26,20 @@ jobs:
           for script in *.sh; do bash -n "$script"; done
           python3 package.py
           bash -n dist/install-desktop.sh
-      - name: Play Beacon and check handheld controls
-        timeout-minutes: 35
+      - name: Check Switch 2 engine download and sandbox startup
+        timeout-minutes: 18
         run: |
-          sudo apt-get install -y --no-install-recommends retroarch libretro-mgba clamav clamav-freshclam
+          sudo apt-get -o Acquire::http::Timeout=25 -o Acquire::Retries=3 install -y --no-install-recommends clamav clamav-freshclam libvulkan1 libxcb-cursor0 libxkbcommon-x11-0 libpulse0 libgl1 libegl1 libopengl0 libglx0 libx11-xcb1 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-sync1 libxcb-xfixes0 libxrandr2 libxi6 libxss1 libxtst6 libwayland-client0 libwayland-cursor0 libwayland-egl1
           sudo systemctl stop clamav-freshclam || true
           sudo freshclam
+          python3 tests/switch2_engine.py
+      - name: Play Beacon and check handheld controls
+        timeout-minutes: 40
+        run: |
+          sudo apt-get -o Acquire::http::Timeout=25 -o Acquire::Retries=3 install -y --no-install-recommends retroarch libretro-mgba
           python3 -m pip install playwright
           mkdir -p ~/.local/share/omniplay
           python3 -c 'from provision import smoke; smoke()'
-          sudo apt-get install -y --no-install-recommends libvulkan1 libxcb-cursor0 libxkbcommon-x11-0 libpulse0 libgl1 libegl1
-          python3 tests/switch2_engine.py
           python3 tests/real_engine.py
           python3 tests/players_ui.py
           python3 tests/handheld.py

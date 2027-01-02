@@ -11,6 +11,7 @@ fi
 echo "[1/4] Installing system and protection tools…"
 sudo apt-get update
 packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez libsdl2-2.0-0 libxres1)
+packages+=(libopengl0 libglx0 libx11-xcb1 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-sync1 libxcb-xfixes0 libxrandr2 libxi6 libxss1 libxtst6 libwayland-client0 libwayland-cursor0 libwayland-egl1 libgl1 libegl1 libpulse0)
 packages+=(libvulkan1 mesa-vulkan-drivers libxcb-cursor0 libxkbcommon-x11-0)
 packages+=(bubblewrap clamav clamav-freshclam libarchive-tools)
 packages+=(podman crun uidmap file yara xvfb x11-xkb-utils libxtst6 ca-certificates gpgv fonts-liberation)

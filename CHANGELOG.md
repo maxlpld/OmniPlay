@@ -1,4 +1,4 @@
-## Linux 0.14.0
+## Linux 0.14.1
 
 - Experimental Nintendo Switch 2 playback with Eglantine 1.3.0. Choose a complete .nup game and press Play. Initial setup requires internet. No separate Switch 2 keys or firmware import.
 - The installer and first launch handle the pinned engine download and antivirus check. New game profiles use separate sandbox storage.
