@@ -65,6 +65,20 @@ Setup installs RetroArch and available native cores from APT, then the private F
 | PS4 | shadPS4, experimental |
 | Original Xbox | xemu |
 
+### Console files
+
+Choose **Import → Console files**, or press Play and follow the missing-file prompt. Select the files once. OMNIS copies them into local storage, checks them again when staging a game, and retries the pending launch after the final required import. The list shows imports in OMNIS. Existing emulator files may also work without appearing on this list.
+
+| Console | Choose | Automatic setup for isolated Linux profiles |
+| --- | --- | --- |
+| PlayStation | Optional 512 KiB BIOS | DuckStation gets OpenBIOS by default. |
+| PlayStation 2 | 4 or 8 MiB BIOS (.bin, .rom or .bios) | PCSX2 initializes its config and OMNIS selects the imported BIOS. |
+| PlayStation 3 | PS3UPDAT.PUP | RPCS3 runs its headless installer for each new game profile. |
+| Original Xbox | 512-byte MCPX, flash BIOS and a standalone QCOW2 disk | xemu gets file paths and a private copy of the disk. Existing disks keep saves. |
+| Switch | prod.keys, firmware ZIP with 32-hex-digit .nca filenames, optional title.keys | OMNIS places files in Eden's profile. ZIP expansion is limited to 1 GiB and 1,024 entries. |
+
+Use files you are authorized to use. The installer and releases contain no personal system files. OMNIS stores imports under the library's system-files folder. The emulator receives its own copies or read-only access during setup. These files are local and unencrypted. Keep your backups private. A failed import discards the temporary copy and preserves your original and previous import. Import checks cannot establish firmware authenticity, key validity, game compatibility or freedom from malware. Disk copies and firmware installations can take extra space per game and player.
+
 ### Automatic BIOS setup
 
 DuckStation receives [PCSX-Redux OpenBIOS](https://github.com/RetroPortingToolKit/psxrecomp/tree/9a3c0c93dfff0091a33f99d3e39b04c52f48233e/bios) when the selected profile has no PS1 BIOS and no compatible local image is found. The build pins the 512 KiB image by SHA-256. See LICENSE for notices. Compatibility varies by game.
@@ -100,7 +114,7 @@ application menu. Existing system packages remain available for legacy game
 profiles. To move to the private engine setup, rerun the install command for
 RetroArch and choose **Settings → Engines → Set up engines** for standalone engines.
 OMNIS copies existing Flatpak profiles when it first installs the private
-version. Standalone engines manage their firmware, BIOS and first-run setup.
+version. See Console files for guided standalone setup.
 
 ## Uninstall
 

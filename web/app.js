@@ -619,7 +619,7 @@ function settingsBody() {
     screens: `<div class="panel"><h3>Dual screens</h3><p>Choose your device, screen layout and TV connection.</p><button data-ds-settings>DS & 3DS screens ${icon("right")}</button></div>`,
     updates: '<div class="panel" id="updates"></div>',
     system: `<div class="panel"><h3>OMNIS ${esc(state.version)}</h3><div class="actions"><button data-log="game">Last game log</button><button data-log="install">Installation log</button></div></div><div class="panel"><h3>Desktop shortcuts</h3><div class="actions"><button data-hide="yes">Hide legacy emulators</button><button data-hide="no">Restore shortcuts</button></div></div><div class="actions"><button data-power-menu>Power</button><button data-uninstall class="danger">Uninstall OMNIS…</button></div>`,
-    engines: `<div class="actions"><button data-defaults>Set up engines</button><button data-refresh-engines>Refresh</button><button data-log="install">Installation log</button></div><p id="installStatus"></p><div id="engineRows">${engineRows()}</div>`,
+    engines: `<div class="actions"><button data-setup="">Console files</button><button data-defaults>Set up engines</button><button data-refresh-engines>Refresh</button><button data-log="install">Installation log</button></div><p id="installStatus"></p><div id="engineRows">${engineRows()}</div>`,
   };
   target.innerHTML =
     `<h2>${title}</h2>` +
@@ -943,7 +943,7 @@ function render() {
       <section class="panel"><h2>On this device</h2>
       <p class="muted">Choose a game or an archive containing one game. Originals stay on your device.</p>
       <div class="actions"><button class="primary" data-pick="file">${icon("plus")}Choose game</button>
-      <button data-pick="folder">Add folder</button></div>
+      <button data-pick="folder">Add folder</button><button data-setup="">Console files</button></div>
       <p id="importResult" role="status"></p>
       <details><summary>More options</summary>
       <div class="field"><label for="system">Console</label><select id="system">${options()}</select>
@@ -1186,18 +1186,77 @@ let artworkId,
   pickerMode,
   listing,
   bluetoothList = [];
+let setupSystem, setupSlot, setupRetry, setupFolder = "";
+const supportedSetup = ["ps1", "ps2", "ps3", "xbox", "switch"];
+async function consoleFiles(system = "", retry = null, notice = "") {
+  const consoles = await api("system-files");
+  setupSystem = system;
+  setupRetry = retry;
+  const missing = (c) => c.files.filter(f => !f.optional && !f.present).length;
+  if (!system) {
+    openModal(`<h2>Console files</h2>
+      <p>Choose your console. Import once for all players and games. OMNIS scans each file and sets up the emulator when you play.</p>
+      <div class="files">${Object.entries(consoles).map(([id, c]) =>
+        `<button data-setup="${id}">${esc(c.name)} · ${missing(c) ? missing(c) + " to import" : id === "ps1" && !c.files[0].present ? "OpenBIOS included" : "Files imported"}</button>`).join("")}</div>
+      <p class="muted">Other systems have no guided file import. Custom emulators manage their own setup.</p>`);
+    return;
+  }
+  const c = consoles[system];
+  const note = {
+    ps1: "DuckStation includes OpenBIOS. A personal BIOS is optional.",
+    ps2: "Choose your BIOS. OMNIS selects it in PCSX2. Existing local BIOS files are also checked when you play.",
+    ps3: "Select the update file from PlayStation. RPCS3 installs it on first play in each game profile.",
+    xbox: "Choose all three files. Each game profile gets a private disk. Replacing the template keeps existing disks and saves.",
+    switch: "Choose your exported files. Leave the firmware zipped. OMNIS sets up Eden locally.",
+  };
+  openModal(`<div class="eyebrow">Console files</div><h2>${esc(c.name)}</h2>
+    <p>${note[system]}</p>
+    ${notice ? `<p role="status">${esc(notice)}</p>` : ""}
+    <div class="files">${c.files.map(f =>
+      `<button data-slot="${esc(f.slot)}" class="${!f.optional && !f.present ? "primary" : ""}">${esc(f.label)} · ${f.present ? "Imported · Replace" : "Choose file"}</button>`).join("")}</div>
+    <div class="actions"><button data-setup="">All consoles</button><button data-setup-done>Done</button></div>`);
+  ($("#modalBody [data-slot].primary") || $("#modalBody [data-slot]"))?.focus();
+}
+async function saveConsoleFile(path) {
+  const system = setupSystem, retry = setupRetry;
+  setupFolder = listing.path;
+  openModal('<h2>Checking console file</h2><progress></progress><p id="file-step" role="status">Preparing import…</p>');
+  try {
+    const {id} = await api("system-file", {system, slot: setupSlot, path});
+    while ($("#file-step") && modal.open) {
+      const {job} = await api("status");
+      const line = $("#file-step");
+      if (!line || !modal.open) return;
+      if (job.id !== id) throw Error("Check the console file list.");
+      if (!job.running) {
+        if (!job.imported) throw Error(job.message);
+        const info = (await api("system-files"))[system];
+        if (retry && info.files.every(f => f.present || f.optional) && modal.open)
+          return play(...retry);
+        return consoleFiles(system, retry, job.message);
+      }
+      line.textContent = job.message;
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
+  } catch (e) {
+    if (modal.open) await consoleFiles(system, retry, e.message);
+  }
+}
+
 async function browse(mode, path = "") {
   pickerMode = mode;
   listing = await api("browse", {
     path,
+    slot: mode === "console" ? setupSlot : undefined,
     exe: mode === "exe",
     art: mode === "art" || mode === "photo",
   });
   openModal(
-    `<h2>${mode === "folder" ? "Choose folder" : "Choose file"}</h2><p>${esc(listing.path)}</p><div class="actions"><button data-up>↑ Parent</button><button data-home-dir>Home</button>${mode === "folder" ? '<button class="primary" data-here>Use this folder</button>' : ""}</div><div class="files">${listing.items.map((f, i) => (f.folder || mode !== "folder" ? `<button data-entry="${i}">${f.folder ? "▸ " : ""}${esc(f.name)}</button>` : "")).join("")}</div>`,
+    `${mode === "console" ? '<button data-setup-back>Back to console files</button>' : ""}<h2>${mode === "console" ? "Choose " + esc(setupSlot) : mode === "folder" ? "Choose folder" : "Choose file"}</h2><p>${esc(listing.path)}</p><div class="actions"><button data-up>↑ Parent</button><button data-home-dir>Home</button>${mode === "folder" ? '<button class="primary" data-here>Use this folder</button>' : ""}</div><div class="files">${listing.items.map((f, i) => (f.folder || mode !== "folder" ? `<button data-entry="${i}">${f.folder ? "▸ " : ""}${esc(f.name)}</button>` : "")).join("")}</div>`,
   );
 }
 async function picked(path) {
+  if (pickerMode === "console") return saveConsoleFile(path);
   if (pickerMode === "photo") {
     draftPlayer.picture = path;
     playerEditor(null, true);
@@ -1400,7 +1459,7 @@ modal.addEventListener("close", () => {
     answerImport(question.actions[0]).catch((e) => toast(e.message));
 });
 function importStatus(job) {
-  if (!job?.id) return;
+  if (!job?.id || job.kind === "system-file") return;
   if ($("#job")) $("#job").textContent = job.message;
   const q = job.prompt;
   if (question && q?.token !== question.token) {
@@ -1466,7 +1525,7 @@ function details(id) {
       `<div class="eyebrow">Steam · ${g.installed ? bytes(g.size) : "Not installed"}</div><h2>${esc(g.name)}</h2>${art(g)}<p>Uses the active Steam account and Steam saves. Runs outside the OMNIS sandbox.</p><div class="actions"><button class="primary" data-play="${g.id}">${playLabel(g)}</button><button data-favorite="${g.id}">${g.favorite ? "Unfavorite" : "Favorite"}</button>${g.installed ? `<button data-manage="${g.id}">Manage storage</button>` : ""}</div>`,
     );
   openModal(
-    `<div class="eyebrow">${esc(label(g))} · ${bytes(g.size)}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
+    `<div class="eyebrow">${esc(label(g))} · ${bytes(g.size)}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}${supportedSetup.includes(g.system) ? `<button data-setup="${g.system}">Console files</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
   );
 }
 async function play(id, cold = false, player = null) {
@@ -1508,8 +1567,11 @@ async function play(id, cold = false, player = null) {
     }
   } catch (e) {
     await refresh(true).catch(() => {});
+    const system = game(id)?.system;
+    if (supportedSetup.includes(system) && /^(PS2 needs|Console files needed)/.test(e.message))
+      return consoleFiles(system, [id, cold, player || state.player], e.message);
     openModal(
-      `<h2>Couldn’t start game</h2><p>${esc(e.message)}</p><div class="actions">${game(id) ? `<button data-play="${id}">Try again</button>` : ""}<button data-go="import">Add game</button><button data-go="home">Home</button></div>`,
+      `<h2>Couldn’t start game</h2><p>${esc(e.message)}</p><div class="actions">${supportedSetup.includes(system) ? `<button data-setup="${system}">Console files</button>` : ""}${game(id) ? `<button data-play="${id}">Try again</button>` : ""}<button data-go="import">Add game</button><button data-go="home">Home</button></div>`,
     );
     return;
   }
@@ -1824,6 +1886,13 @@ document.addEventListener(
     else if (d.getLink !== undefined) {
       go("import");
       $("#url").focus();
+    } else if (d.setup !== undefined) await consoleFiles(d.setup);
+    else if (d.setupDone !== undefined) closeModal();
+    else if (d.setupBack !== undefined) await consoleFiles(setupSystem, setupRetry);
+    else if (d.slot) {
+      setupSlot = d.slot;
+      try { await browse("console", setupFolder); }
+      catch { await browse("console"); }
     } else if (d.pick) await browse(d.pick);
     else if (d.import) {
       const path = $("#path").value.trim(),

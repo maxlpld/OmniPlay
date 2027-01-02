@@ -143,6 +143,28 @@ rule Antivirus_test_marker {
 }
 """
 
+def firmware_stream(source, out):
+    import zipfile
+    with zipfile.ZipFile(source) as archive:
+        seen = set()
+        total = 0
+        for item in archive.infolist():
+            if item.is_dir():
+                continue
+            name = Path(item.filename).name.lower()
+            total += item.file_size
+            if (not valid_name(item.filename) or not re.fullmatch(r"[a-f0-9]{32}\.nca", name)
+                    or name in seen or len(seen) >= 1024 or not item.file_size
+                    or total > 1 << 30 or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)):
+                raise ValueError("Invalid firmware.")
+            seen.add(name)
+            out.write(f"{name} {item.file_size}\n".encode())
+            with archive.open(item) as part:
+                shutil.copyfileobj(part, out, 1 << 20)
+        if not seen:
+            raise ValueError("Empty firmware.")
+
+
 if __name__ == "__main__":
     import resource
 
@@ -153,6 +175,9 @@ if __name__ == "__main__":
     limit(resource.RLIMIT_AS, 4 << 30)
     limit(resource.RLIMIT_CPU, 600)
     limit(resource.RLIMIT_CORE, 0)
+    if sys.argv[2] == "firmware":
+        firmware_stream("/input", sys.stdout.buffer)
+        sys.exit(0)
     if sys.argv[2] == "yara":
         Path("/tmp/check.yar").write_text(RULES)
         os.execv("/yara", ["/yara", "--timeout=480", "/tmp/check.yar", "/input"])

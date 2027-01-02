@@ -1,3 +1,9 @@
+## Linux 0.13.0
+
+- Import → Console files shows the required and optional files for five systems. Play opens the matching checklist when files are missing and retries after import.
+- Added local staging for DuckStation, PCSX2, RPCS3, xemu and Eden. Original files stay on the device. Existing Xbox virtual disks keep their saves.
+- Setup is for managed standalone profiles on Linux. Custom engines and legacy external Flatpak profiles can still require manual setup. Proprietary files are user-supplied. Real commercial firmware and games remain untested.
+
 ## Linux 0.12.0
 
 - Large game imports, HTTPS downloads and playback now use overlapping scans. Private Brave calculates its download budget from free space.

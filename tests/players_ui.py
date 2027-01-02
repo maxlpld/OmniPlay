@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from omniplay import Console, Library
+from provision import openbios
 from unittest.mock import patch
 
 with tempfile.TemporaryDirectory() as work:
@@ -42,6 +43,21 @@ with tempfile.TemporaryDirectory() as work:
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url)
+            page.click("[data-view=import]")
+            page.click("[data-setup]")
+            page.click('[data-setup="ps2"]')
+            page.get_by_text("PS2 BIOS", exact=False).first.wait_for()
+            page.click("[data-setup-done]")
+            (root / "test-console.bin").write_bytes(openbios())
+            page.click("[data-setup]")
+            page.click('[data-setup="ps1"]')
+            page.click('[data-slot="ps1.bin"]')
+            page.get_by_text("test-console.bin", exact=False).first.click()
+            page.locator('[data-slot="ps1.bin"]').filter(has_text="Imported").wait_for(timeout=120000)
+            assert (root / "data/system-files/ps1/ps1.bin").read_bytes() == (root / "test-console.bin").read_bytes()
+            page.click("[data-setup-done]")
+            print("PASS console checklist, picker, scanned import and original preservation")
+            page.click("[data-view=home]")
             page.click("#who")
             page.click("[data-add-player]")
             page.fill("#player-name", "Alex")

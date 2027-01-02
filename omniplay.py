@@ -21,7 +21,7 @@ from engines import (
 ROOT = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text().strip()
 from updates import Updates
-from provision import Provision, prepare_bios
+from provision import Provision, prepare_bios, checklist, import_system, setup_console
 from devices import bluetooth, browse, confined_player, PrivateBrowser, spawn_session
 import managed, downloads, engines
 import platforms as play_settings
@@ -1059,7 +1059,11 @@ class Console:
         def run():
             try:
                 system = data.get("system", "auto")
-                if kind == "recheck":
+                if kind == "system-file":
+                    import_system(self.lib.path, system, data["slot"], data["path"], job, verified_copy)
+                    job["imported"] = True
+                    message = "Console file saved"
+                elif kind == "recheck":
                     message = self.recheck(store)
                     if self.lib.game(store["id"]):
                         job["game"] = store["id"]
@@ -1429,12 +1433,33 @@ class Console:
                     time.sleep(.2)
                 if self.provision.info["failed"]:
                     raise ValueError("Could not install " + ENGINES[key][0] + ". Check your connection and press Play to retry.")
-            if key in ("duckstation", "pcsx2") and self.route(g, available) == "standalone":
+            if key in ("duckstation", "pcsx2", "rpcs3", "xbox", "switch") and self.route(g, available) == "standalone":
                 _, mode = resolve(key, self.lib.db["overrides"], flatpaks(), self.private_apps())
                 isolated = player != "owner" or not g.get("legacy")
                 if mode in ("native", "private") or (isolated and mode == "flatpak"):
                     base = managed.folder(self.lib.path, g, player) / "standalone" if isolated else self.lib.path
-                    prepare_bios(key, mode, base, self.lib.path, self.job)
+                    def configure(source, args):
+                        cmd, actual = launch_command(key, str(source or p), {}, flatpaks(), base,
+                                                     self.private_apps(), isolated=isolated)
+                        if mode != actual:
+                            raise ValueError("Emulator changed during setup.")
+                        cmd = cmd[:-len(ENGINES[key][3])] + args
+                        env = None
+                        if mode == "native":
+                            scope = confined_player(cmd, None, {}, base, [source] if source else [], None, key)
+                        else:
+                            scope = contextlib.nullcontext((cmd, {}))
+                            env = flatpak_environment(self.lib.path if mode == "private" else None)
+                        with scope as (command, params):
+                            result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                    timeout=600, **params)
+                            if result.returncode:
+                                raise ValueError(ENGINES[key][0] + " could not finish console setup.")
+                    if key in ("duckstation", "pcsx2"):
+                        prepare_bios(key, mode, base, self.lib.path, self.job)
+                    if key != "duckstation":
+                        setup_console(g["system"], mode, base, self.lib.path, self.job, configure)
             with self.lock:
                 self.job["running"] = False
                 return self._launch(gid, cold, player)
@@ -1845,6 +1870,8 @@ def handler(console, token):
                 with console.lock:
                     if path == "/api/state":
                         data = console.state()
+                    elif path == "/api/system-files":
+                        data = checklist(console.lib.path)
                     elif path == "/api/status":
                         data = console.status()
                     elif path == "/api/storage":
@@ -1937,6 +1964,7 @@ def handler(console, token):
                     console.open_browser()
                     return self.reply(200, {})
                 if path in (
+                    "/api/system-file",
                     "/api/store",
                     "/api/recheck",
                     "/api/import",

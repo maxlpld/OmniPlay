@@ -260,7 +260,13 @@ def browse(d):
             if f.name.startswith("."):
                 continue
             folder = f.is_dir()
-            if d.get("art"):
+            if d.get("slot"):
+                slot = d["slot"]
+                accepted = not f.is_symlink() and (
+                    f.name.lower() == slot if slot.endswith(".keys") else
+                    f.suffix.lower() in ((".bin", ".rom", ".bios") if slot.endswith(".bin")
+                                         else (Path(slot).suffix.lower(),)))
+            elif d.get("art"):
                 accepted = f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
             else:
                 from downloads import archive

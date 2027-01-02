@@ -1,3 +1,9 @@
+# Linux 0.13.0
+
+Run python3 -m unittest discover -s tests. The console file suite uses synthetic inputs and substitutes the scanner and emulator processes. It exercises failed replacements, link rejection, profile separation, configuration generation, firmware installer invocation, Xbox disk preservation and ZIP validation. The Linux workflow also runs tests/players_ui.py for the real picker and scan with the included OpenBIOS.
+
+Before claiming console compatibility, test each supported standalone engine with authorized local files, a new player, a second game and an existing save. Confirm automatic launch, the absence of first-run prompts and save isolation. These commercial firmware tests have not been performed.
+
 # Linux 0.12.0
 
 Run python3 tests/large_game.py with current ClamAV signatures, Bubblewrap, YARA, file and at least 8 GiB free. It scans the bundled OpenBIOS, imports a 3074 MiB synthetic disc through download staging and verifies a final-section test marker blocks recheck. The unit suite also covers overlapping boundaries, scan failures and BIOS profile isolation. This does not certify commercial game compatibility or emulator firmware setup on physical hardware.
