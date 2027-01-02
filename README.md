@@ -144,6 +144,8 @@ Both options remove the app and private engine binaries. Imported games living
 outside OMNIS, and shared emulator packages installed separately, stay in
 place. Legacy desktop entries hidden by OMNIS are restored.
 
+In console mode, move the mouse to show the pointer in menus. It hides after two seconds of inactivity or a keypress. Integrated gameplay keeps it hidden. Separate emulator windows control their own pointers.
+
 ## Updates
 
 The app checks the public GitHub stable channel on startup. **Settings → Updates → Check for updates** checks manually. **Update & restart** downloads an available release, verifies the archive against the GitHub asset digest, stages the runtime and restarts the installed launcher. Finish games and installations first. View **Update log** or **Installation log** in the app. Updates replace OMNIS only. System dependencies and emulator updates remain with APT and Flatpak. If upgrading from v0.7.0, run the current release's one-command installer once if you have not already installed the newer browser, malware scanners and sandbox dependencies. It preserves the existing library and saves.

@@ -1,3 +1,7 @@
+## Linux 0.14.4
+
+The handheld browser test checks menu pointer movement, idle timeout and keyboard hiding in console mode.
+
 ## Linux 0.14.3
 
 Regression tests cover repeated launches without scanning or hashing the game, one-time verification of legacy links, changed file blocking, manual rescans and infected copy cleanup.

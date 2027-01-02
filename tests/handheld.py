@@ -10,6 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.executable,
             str(ROOT / "omniplay.py"),
             "--no-browser",
+            "--console",
             "--data",
             str(path / "data"),
         ],
@@ -36,6 +37,19 @@ with tempfile.TemporaryDirectory() as tmp:
             page.goto(url)
             page.get_by_text("2 connected").wait_for()
 
+            def cursor():
+                return page.locator("nav [data-view=home]").evaluate("el => getComputedStyle(el).cursor")
+            page.mouse.move(230, 160)
+            page.wait_for_function("document.body.classList.contains('mouse-visible')")
+            assert cursor() != "none"
+            page.wait_for_timeout(2250)
+            assert cursor() == "none"
+            page.mouse.move(310, 170)
+            page.wait_for_function("document.body.classList.contains('mouse-visible')")
+            page.keyboard.press("Shift")
+            assert cursor() == "none"
+            print("PASS console pointer movement, idle timeout and keyboard")
+
             def tap(i):
                 for v in [True, False]:
                     page.evaluate("([i,v])=>padsTest[1].buttons[i].pressed=v", [i, v])
@@ -45,6 +59,9 @@ with tempfile.TemporaryDirectory() as tmp:
             page.locator("[data-tv]").click()
             assert page.evaluate('document.body.classList.contains("tv")')
             page.locator("[data-demo]").click()
+            page.mouse.move(640, 360)
+            assert page.locator("#arcade").evaluate("el => getComputedStyle(el).cursor") == "none"
+            assert not page.evaluate("document.body.classList.contains('mouse-visible')")
             tap(9)
             assert page.evaluate("demo.paused")
             tap(1)

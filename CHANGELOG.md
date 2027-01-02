@@ -1,3 +1,7 @@
+## Linux 0.14.4
+
+Console menu mouse movement shows the pointer for two seconds. Keyboard input hides it immediately. Integrated gameplay keeps the pointer hidden. Includes the faster game launches from 0.14.3.
+
 ## Linux 0.14.3
 
 Full scans run at import, download and manual Check files. Play skips repeat game scanning and hashing for unchanged files. Older games without verification records are scanned once. Changed files require a manual check.

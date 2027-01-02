@@ -31,9 +31,10 @@ body {
   overflow: hidden;
   isolation: isolate;
 }
-body.console-mode,
-body.console-mode * {
-  cursor: none;
+body.console-mode:not(.mouse-visible),
+body.console-mode:not(.mouse-visible) *,
+body.console-mode #arcade {
+  cursor: none !important;
 }
 body.tv {
   font-size: 1.12rem;

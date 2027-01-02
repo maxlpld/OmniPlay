@@ -8,7 +8,7 @@ const draw = {
   fillText(t) {score=t;}, arc(x,y) {ball=[x,y];},
   setLineDash(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){}, fill(){}
 };
-const env = {demo:null, keys:new Set(), pads:()=>[], document:{hasFocus:()=>focused},
+const env = {hideMenuPointer(){},demo:null, keys:new Set(), pads:()=>[], document:{hasFocus:()=>focused},
   openModal(){}, $:()=>({getContext:()=>draw}), requestAnimationFrame(fn){frame=fn;}};
 vm.runInNewContext(loop+"\nstartDemo()",env);
 let time=0;

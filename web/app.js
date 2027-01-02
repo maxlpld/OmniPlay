@@ -758,6 +758,7 @@ window.showPause = async (id, image) => {
   if (state.active !== id) await refresh();
 };
 function hidePause() {
+  hideMenuPointer();
   pausedId = "";
   pausePage = "";
   capturing = "";
@@ -1076,6 +1077,21 @@ function wiiRemoteSettings() {
     <p class="muted">Use the wrist strap and clear space around you. If discovery fails, close other Bluetooth controller apps, check the batteries and retry SYNC. Some adapters and third-party remotes require Dolphin’s Bluetooth passthrough setup.</p>`);
 }
 
+let pointerTimer;
+function hideMenuPointer() {
+  clearTimeout(pointerTimer);
+  document.body.classList.remove("mouse-visible");
+}
+document.addEventListener("pointermove", (event) => {
+  if (event.pointerType !== "mouse" || !document.body.classList.contains("console-mode")) return;
+  if ((state.active && !pausedId) || demo) return hideMenuPointer();
+  document.body.classList.add("mouse-visible");
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(hideMenuPointer, 2000);
+}, { passive: true });
+window.addEventListener("blur", hideMenuPointer);
+document.addEventListener("keydown", hideMenuPointer, true);
+
 function syncScreen() {
   let layout = "auto";
   try {
@@ -1088,6 +1104,7 @@ function syncScreen() {
   );
   const lounge = state.window_mode === "console";
   document.body.classList.toggle("console-mode", lounge);
+  if (!lounge || (state.active && !pausedId)) hideMenuPointer();
   $('nav [data-view="home"]').textContent = lounge ? "Play" : "Home";
   if ($("[data-tv]"))
     $("[data-tv]").textContent =
@@ -2244,6 +2261,7 @@ function startDemo() {
     score = 0,
     other = 0,
     last = 0;
+  hideMenuPointer();
   demo = { frame: 0 };
   function tick(t) {
     if (!demo) return;
