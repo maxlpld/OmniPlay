@@ -1,3 +1,9 @@
+## Linux 0.14.0
+
+- Experimental Nintendo Switch 2 playback with Eglantine 1.3.0. Choose a complete .nup game and press Play. Initial setup requires internet. No separate Switch 2 keys or firmware import.
+- The installer and first launch handle the pinned engine download and antivirus check. New game profiles use separate sandbox storage.
+- Requires x86-64 Linux with glibc 2.39+ and Vulkan. Compatibility varies. Commercial games remain untested. Existing Switch 2 entries in other formats stay library-only.
+
 ## Linux 0.13.0
 
 - Import → Console files shows the required and optional files for five systems. Play opens the matching checklist when files are missing and retries after import.

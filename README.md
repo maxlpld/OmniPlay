@@ -65,6 +65,14 @@ Setup installs RetroArch and available native cores from APT, then the private F
 | PS4 | shadPS4, experimental |
 | Original Xbox | xemu |
 
+### Nintendo Switch 2 · experimental
+
+Choose **Import → Choose game**, select one complete `.nup` game, then press **Play**. OMNIS recognizes the format automatically. No separate Switch 2 firmware or key import is needed. Original Switch setup still uses Eden. Switch 2 entries in other formats remain library-only. Renaming a file does not convert it. A folder of loose files, separate updates or DLC alone cannot be launched through this adapter.
+
+The Linux installer downloads [Eglantine 1.3.0](https://github.com/Eglantine-Community/Eglantine/releases/tag/v1.3.0) from the upstream project. Existing installations fetch it on first Play. Internet is required for the initial download. OMNIS verifies the pinned SHA-256 and runs ClamAV before executing it inside Bubblewrap with a read-only game, isolated player data and offline networking. The AppImage extracts in temporary sandbox storage. Normal game scans and profile separation apply. Allow room for the game copy and the 102 MB engine.
+
+Requires x86-64 Linux, glibc 2.39 or newer, suitable Vulkan drivers and hardware. Game compatibility, controller mapping and performance vary. Header checks catch common file mistakes but do not validate complete game contents. No commercial games are included or tested.
+
 ### Console files
 
 Choose **Import → Console files**, or press Play and follow the missing-file prompt. Select the files once. OMNIS copies them into local storage, checks them again when staging a game, and retries the pending launch after the final required import. The list shows imports in OMNIS. Existing emulator files may also work without appearing on this list.
@@ -85,7 +93,7 @@ DuckStation receives [PCSX-Redux OpenBIOS](https://github.com/RetroPortingToolKi
 
 OMNIS checks existing per-game and shared emulator folders, including the usual DuckStation and PCSX2 Linux and Flatpak folders. You can also put a personal BIOS in `~/Games/OmniPlay/BIOS/PS1` or `~/Games/OmniPlay/BIOS/PS2` once. Use a .bin, .rom or .bios file. OMNIS checks size, scans before use and copies into empty sandbox profiles without changing existing BIOS files. Size alone cannot validate BIOS compatibility. Custom executables and legacy external Flatpak profiles handle their own setup.
 
-Commercial games, proprietary firmware and keys are not included. Standalone emulators own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5, Switch 2 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
+Commercial games, proprietary firmware and keys are not included. Standalone emulators own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
 
 ## Home and controls
 
@@ -201,8 +209,9 @@ There are 33 library categories. A listed system does not guarantee playback. Op
 | PSP, PS2, PS3, Dreamcast | PPSSPP, PCSX2, RPCS3 or Flycast. May need firmware, BIOS or an installed game entry point. |
 | Xbox, Saturn, Sega CD | Xbox disc image with xemu and its required system files. Saturn and Sega CD need custom launchers. |
 | Xbox 360 | Custom launcher only. |
+| Switch 2 | Experimental Eglantine adapter for single .nup games. |
 | Switch, PS4 | Experimental Eden and shadPS4 adapters. |
-| Xbox One, Xbox Series, PS5, Switch 2, Vita | Catalog only. No local execution in this release. |
+| Xbox One, Xbox Series, PS5, Vita | Catalog only. No local execution in this release. |
 
 PKG files are catalog entries. Use compatible installed entry points for playable systems. Some packages and executable files require a manual platform choice. No DRM removal is performed.
 

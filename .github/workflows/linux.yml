@@ -35,6 +35,8 @@ jobs:
           python3 -m pip install playwright
           mkdir -p ~/.local/share/omniplay
           python3 -c 'from provision import smoke; smoke()'
+          sudo apt-get install -y --no-install-recommends libvulkan1 libxcb-cursor0 libxkbcommon-x11-0 libpulse0 libgl1 libegl1
+          python3 tests/switch2_engine.py
           python3 tests/real_engine.py
           python3 tests/players_ui.py
           python3 tests/handheld.py

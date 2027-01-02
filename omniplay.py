@@ -21,7 +21,7 @@ from engines import (
 ROOT = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text().strip()
 from updates import Updates
-from provision import Provision, prepare_bios, checklist, import_system, setup_console
+from provision import ensure_switch2, switch2_path, Provision, prepare_bios, checklist, import_system, setup_console
 from devices import bluetooth, browse, confined_player, PrivateBrowser, spawn_session
 import managed, downloads, engines
 import platforms as play_settings
@@ -518,6 +518,8 @@ class Console:
                         raise Skipped("Import cancelled.")
             if system not in candidates(candidate):
                 raise ValueError("Unsupported console for this game.")
+            if system == "switch2" and candidate.suffix.lower() == ".nup":
+                play_settings.check_nup(candidate)
             checksum = None
             saved = None
             if copy:
@@ -1372,22 +1374,27 @@ class Console:
     def engines(self):
         installed = flatpaks()
         private = self.private_apps()
+
+        def engine_status(key):
+            if key == "switch2" and key not in self.lib.db["overrides"]:
+                image = switch2_path(self.lib.path)
+                return (image, "Installed") if image.is_file() else (None, "Installs on Play")
+            return resolve(key, self.lib.db["overrides"], installed, private)
+
         return [
             {
                 "id": k,
                 "name": v[0],
                 "note": v[5],
-                "mode": resolve(k, self.lib.db["overrides"], installed, private)[1],
-                "ready": bool(
-                    resolve(k, self.lib.db["overrides"], installed, private)[0]
-                ),
+                "mode": engine_status(k)[1],
+                "ready": bool(engine_status(k)[0]),
                 "installable": sys.platform.startswith("linux")
                 and k in INSTALLABLE
                 and bool(shutil.which("flatpak")),
                 "custom": self.lib.db["overrides"].get(k, ""),
             }
             for k, v in ENGINES.items()
-            if k not in ("xone", "series", "ps5", "switch2", "vita")
+            if k not in ("xone", "series", "ps5", "vita")
         ]
 
     def play(self, gid, cold=False, player=None):
@@ -1406,7 +1413,7 @@ class Console:
             g = self.lib.game(gid)
             if not g:
                 raise ValueError("Game not found.")
-            if g["system"] in ("xone", "series", "ps5", "switch2", "vita"):
+            if g["system"] in ("xone", "series", "ps5", "vita"):
                 raise ValueError("Catalog only. No playback adapter in this version.")
             p = Path(g["path"])
             if not p.is_file():
@@ -1422,6 +1429,13 @@ class Console:
             if result != "File checks passed":
                 raise ValueError(result)
             key = SYSTEMS[g["system"]][1]
+            switch2_image = None
+            if key == "switch2":
+                if p.suffix.lower() != ".nup":
+                    raise ValueError("Switch 2 playback requires a complete .nup game.")
+                play_settings.check_nup(p)
+                if key not in self.lib.db["overrides"]:
+                    switch2_image = ensure_switch2(self.lib.path, self.job)
             available = {g["system"]} if managed.locate(g["system"], self.lib.path) else set()
             if (self.route(g, available) != "managed" and key in INSTALLABLE
                     and key not in self.lib.db["overrides"]
@@ -1462,13 +1476,13 @@ class Console:
                         setup_console(g["system"], mode, base, self.lib.path, self.job, configure)
             with self.lock:
                 self.job["running"] = False
-                return self._launch(gid, cold, player)
+                return self._launch(gid, cold, player, switch2_image=switch2_image)
         finally:
             with self.lock:
                 if self.job is ticket:
                     self.job = {}
 
-    def _launch(self, gid, cold=False, player=None):
+    def _launch(self, gid, cold=False, player=None, *, switch2_image=None):
         self.reap()
         if self.job.get("running") or self.browser:
             raise ValueError("Wait for the import to finish.")
@@ -1507,7 +1521,7 @@ class Console:
             raise ValueError(
                 "Linked files changed. Remove this entry and import again to check the files."
             )
-        if g["system"] in ("xone", "series", "ps5", "switch2", "vita"):
+        if g["system"] in ("xone", "series", "ps5", "vita"):
             raise ValueError("Catalog only. No playback adapter in this version.")
         if p.suffix.lower() == ".pkg":
             raise ValueError(
@@ -1580,7 +1594,7 @@ class Console:
                 flatpaks(),
                 profile_root,
                 self.private_apps(),
-                isolated=isolated,
+                isolated=isolated, switch2_image=switch2_image,
             )
         if self.window_mode == "desktop" or host:
             game_args = ENGINES[key][3] if not self.managed else []

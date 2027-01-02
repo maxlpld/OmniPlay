@@ -11,6 +11,7 @@ fi
 echo "[1/4] Installing system and protection tools…"
 sudo apt-get update
 packages=(python3 python3-pyqt6.qtwebengine python3-pyqt6 flatpak bluez libsdl2-2.0-0 libxres1)
+packages+=(libvulkan1 mesa-vulkan-drivers libxcb-cursor0 libxkbcommon-x11-0)
 packages+=(bubblewrap clamav clamav-freshclam libarchive-tools)
 packages+=(podman crun uidmap file yara xvfb x11-xkb-utils libxtst6 ca-certificates gpgv fonts-liberation)
 if ! /usr/bin/python3 -c 'import managed,sys; sys.exit(not managed.BUNDLED_BRIDGE)' 2>/dev/null; then
@@ -96,6 +97,15 @@ for attempt in range(31):
 CHECK
 echo "Checking GBA playback in a disposable session…"
 /usr/bin/python3 -c 'from provision import smoke, verify_openbios; verify_openbios(); smoke()'
+echo "Preparing Switch 2 support…"
+/usr/bin/python3 - <<'SWITCH2'
+from pathlib import Path
+from provision import ensure_switch2
+try:
+    ensure_switch2(Path.home() / ".local/share/omniplay", {})
+except Exception as exc:
+    print("Switch 2 setup will retry on Play.", exc)
+SWITCH2
 bash install.sh "$@"
 touch "$HOME/.local/share/omniplay-app/.provision"
 if [[ $launch == true ]]; then

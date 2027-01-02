@@ -1364,6 +1364,7 @@ def uninstall(app, mode, check_lock=True):
                 data / "engines/flatpak",
                 data / "engines/native",
                 data / "engines/browser",
+                data / "engines/switch2",
             ):
                 if folder.is_dir() and not folder.is_symlink():
                     shutil.rmtree(folder)

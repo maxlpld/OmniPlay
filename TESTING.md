@@ -1,3 +1,7 @@
+# Linux 0.14.0
+
+The Switch 2 unit tests cover synthetic NUP routing, invalid headers, exact command arguments, tampered downloads, failed scans and cached engine verification. Run python3 tests/switch2_engine.py on an Ubuntu host with the protection tools and network access. This exercises a synthetic header import and the upstream AppImage help command inside the game sandbox. It does not boot a game. Validate Vulkan rendering, audio, input, saves, isolation and exit on physical hardware with a compatible title before reporting gameplay results.
+
 # Linux 0.13.0
 
 Run python3 -m unittest discover -s tests. The console file suite uses synthetic inputs and substitutes the scanner and emulator processes. It exercises failed replacements, link rejection, profile separation, configuration generation, firmware installer invocation, Xbox disk preservation and ZIP validation. The Linux workflow also runs tests/players_ui.py for the real picker and scan with the included OpenBIOS.

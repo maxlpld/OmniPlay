@@ -828,7 +828,8 @@ async function session(action) {
 }
 
 const catalog = (g) =>
-  ["ps5", "xone", "series", "switch2", "vita"].includes(g.system) ||
+  ["ps5", "xone", "series", "vita"].includes(g.system) ||
+  (g.system === "switch2" && !/\.nup$/i.test(g.path)) ||
   /\.pkg$/i.test(g.path);
 const playLabel = (g) =>
   g.system === "steam"
@@ -941,7 +942,7 @@ function render() {
         "Choose a file or paste a link. OMNIS checks it and selects the emulator.",
       ) + `<div class="import-grid">
       <section class="panel"><h2>On this device</h2>
-      <p class="muted">Choose a game or an archive containing one game. Originals stay on your device.</p>
+      <p class="muted">Choose a game or an archive containing one game. For Switch 2, choose a complete .nup file. Originals stay on your device.</p>
       <div class="actions"><button class="primary" data-pick="file">${icon("plus")}Choose game</button>
       <button data-pick="folder">Add folder</button><button data-setup="">Console files</button></div>
       <p id="importResult" role="status"></p>
@@ -1525,7 +1526,7 @@ function details(id) {
       `<div class="eyebrow">Steam · ${g.installed ? bytes(g.size) : "Not installed"}</div><h2>${esc(g.name)}</h2>${art(g)}<p>Uses the active Steam account and Steam saves. Runs outside the OMNIS sandbox.</p><div class="actions"><button class="primary" data-play="${g.id}">${playLabel(g)}</button><button data-favorite="${g.id}">${g.favorite ? "Unfavorite" : "Favorite"}</button>${g.installed ? `<button data-manage="${g.id}">Manage storage</button>` : ""}</div>`,
     );
   openModal(
-    `<div class="eyebrow">${esc(label(g))} · ${bytes(g.size)}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}${supportedSetup.includes(g.system) ? `<button data-setup="${g.system}">Console files</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
+    `<div class="eyebrow">${esc(label(g))} · ${bytes(g.size)}</div><h2>${esc(pretty(g))}</h2>${art(g)}${storageInfo(g)}${g.system === "switch2" ? `<p>${catalog(g) ? "Library only. Import a complete .nup game to play on Switch 2." : "Eglantine · Experimental Switch 2 support requires Vulkan. Compatibility varies by game."}</p>` : ""}<p>${Math.floor(g.seconds / 60)} min played · ${esc(isInside(g) ? "In OMNIS" : routeLabel(g))}</p>${g.route === "managed" ? `<p class="muted">${isInside(g) ? "Esc or Start + Select opens the pause menu." : "Runs in RetroArch’s window. Quit normally for auto-resume."}</p>` : ""}<div class="actions"><button class="primary" data-play="${id}" ${catalog(g) || g.scan_blocked ? "disabled" : ""}>${playLabel(g)}</button>${g.resume ? `<button data-cold="${id}">Start fresh…</button>` : ""}${state.supported?.[g.system] ? `<button data-runner="${id}">Use ${g.route === "managed" ? "standalone" : "RetroArch"}…</button>` : ""}${supportedSetup.includes(g.system) ? `<button data-setup="${g.system}">Console files</button>` : ""}<button data-go="engines">Engines</button>${g.backup ? `<button data-restore="${id}">Recover previous session…</button>` : ""}<button data-favorite="${id}">${icon("heart")}${g.favorite ? "Unfavorite" : "Favorite"}</button><button data-recheck="${id}">Check files</button><button data-refresh-cover="${id}">Retry cover</button><button data-artwork="${id}">Choose cover</button><button data-rename="${id}">Rename</button><button class="danger" data-remove="${id}">Remove from library</button></div>`,
   );
 }
 async function play(id, cold = false, player = null) {

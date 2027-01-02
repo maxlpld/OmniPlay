@@ -227,9 +227,14 @@ def resolve(key, overrides, installed, private=()):
 
 
 def launch_command(
-    key, rom, overrides, installed, root=None, private=(), isolated=False
+    key, rom, overrides, installed, root=None, private=(), isolated=False, switch2_image=None
 ):
     cmd, mode = resolve(key, overrides, installed, private)
+    if key == "switch2":
+        if Path(rom).suffix.lower() != ".nup":
+            raise ValueError("Switch 2 playback requires a complete .nup game.")
+        if switch2_image and key not in overrides:
+            cmd, mode = [str(switch2_image), "--appimage-extract-and-run"], "native"
     if not cmd:
         raise ValueError(f"{ENGINES[key][0]}: {mode}. Open Engines to set it up.")
     p = Path(rom).resolve()
@@ -299,6 +304,10 @@ def detect(path):
     return probe(p, candidates(p), SYSTEMS)
 
 
+ENGINES["switch2"] = (
+    "Eglantine", [], None, ["-f", "-g", "{rom}"], [],
+    "Switch 2 · experimental · complete .nup · Vulkan · installs automatically",
+)
 ENGINES["switch"] = (
     "Eden",
     ["eden"],

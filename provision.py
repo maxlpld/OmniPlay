@@ -589,3 +589,56 @@ def setup_console(system, mode, base, library, job, run):
 def file_digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+# Upstream Linux x86-64 release asset. Never run the AppImage on the host.
+EGLANTINE = "eglantine_v1.3.0_linux-x86_64.AppImage"
+EGLANTINE_URL = "https://github.com/Eglantine-Community/Eglantine/releases/download/v1.3.0/" + EGLANTINE
+EGLANTINE_SHA = "4e6ee9f99a52aaae824ffef6b5f4e3f52efd97ebd1f23238714b83fdfcc17f0f"
+
+
+def switch2_path(root):
+    return safe(root / "engines/switch2" / EGLANTINE)
+
+
+def ensure_switch2(root, job):
+    import downloads, platform
+    if (platform.system() != "Linux" or platform.machine() != "x86_64"
+            or tuple(map(int, os.confstr("CS_GNU_LIBC_VERSION").split()[-1].split("."))) < (2, 39)):
+        raise ValueError("Switch 2 requires x86-64 Linux with glibc 2.39 or later.")
+    target = switch2_path(root)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def verify(path):
+        job["message"] = "Scanning Eglantine…"
+        # This is an approved executable. Game MIME and no-executable rules
+        # stay in effect for all user content, including NUP files.
+        warning = downloads._clam(path, job)
+        if warning:
+            raise ValueError("Switch 2 engine blocked · " + warning)
+        if file_digest(path) != EGLANTINE_SHA:
+            raise ValueError("Eglantine checksum mismatch. Playback blocked.")
+
+    if target.is_file() and target.stat().st_size <= 160 << 20 and file_digest(target) == EGLANTINE_SHA:
+        verify(target)
+        return target
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+        path = Path(temp) / EGLANTINE
+        job["message"] = "Installing Switch 2 support…"
+        try:
+            with urllib.request.urlopen(EGLANTINE_URL, timeout=90) as response, path.open("xb") as out:
+                if not response.geturl().startswith("https://"):
+                    raise ValueError("Insecure engine download.")
+                while block := response.read(1 << 20):
+                    if out.tell() + len(block) > 160 << 20:
+                        raise ValueError("Unexpected engine download size.")
+                    out.write(block)
+                    job["message"] = f"Downloading Eglantine · {out.tell() >> 20} MiB"
+        except OSError as exc:
+            raise ValueError("Switch 2 download failed. Check your connection and press Play again.") from exc
+        if file_digest(path) != EGLANTINE_SHA:
+            raise ValueError("Eglantine checksum mismatch. Download discarded.")
+        verify(path)
+        path.chmod(0o500)
+        os.replace(path, safe(target))
+    return target

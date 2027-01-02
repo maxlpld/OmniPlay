@@ -20,7 +20,7 @@ def extend(systems, engines):
         ("xone", "Xbox One", "", "xvc iso"),
         ("series", "Xbox Series X|S", "", "xvc iso"),
         ("ps5", "PlayStation 5", "", "pkg bin"),
-        ("switch2", "Nintendo Switch 2", "", "xci nsp"),
+        ("switch2", "Nintendo Switch 2", "nup", "xci nsp"),
     ]:
         systems[key] = (
             label,
@@ -29,7 +29,7 @@ def extend(systems, engines):
             ["." + x for x in other.split()],
         )
         note = "Custom launcher · check title compatibility"
-        if key in ["xone", "series", "ps5", "switch2", "vita"]:
+        if key in ["xone", "series", "ps5", "vita"]:
             note = "Catalog only · no built-in playback"
         engines[key] = (label, [], None, ["{rom}"], [], note)
     systems["ps4"][3].append(".pkg")
@@ -546,3 +546,20 @@ def place_windows(engine, pid, rectangles, log):
         stdout=log,
         stderr=subprocess.STDOUT,
     )
+
+
+def check_nup(path):
+    """Bound the fixed NUP header before letting the sandbox parse game data."""
+    import struct
+    with path.open("rb") as stream:
+        header = stream.read(128)
+        if len(header) == 128 and header[:4] == b"NUP\x01":
+            size, _, offset, length = struct.unpack_from("<HHQQ", header, 4)
+            blob, total, count, flags = struct.unpack_from("<QQII", header, 56)
+            if (size >= 128 and size <= offset and 48 <= length <= blob - offset
+                    and blob % 16 == 0 and blob <= total == os.fstat(stream.fileno()).st_size
+                    and not flags and count):
+                stream.seek(offset)
+                if stream.read(8) == struct.pack("<4sI", b"TOC\x01", count):
+                    return
+    raise ValueError("Invalid or incomplete Switch 2 game. Choose a complete .nup file.")
