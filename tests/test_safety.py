@@ -289,6 +289,18 @@ class ImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No complete"):
             self.c.browser_file(folder)
 
+    def test_browser_navigation_target(self):
+        for value in ("https://example.org/wiki?section=games#play",
+                      "https://example.org:443/index.html"):
+            self.assertEqual(devices.browser_start_url(value), value)
+        self.assertEqual(devices.browser_start_url("example.org"), "https://example.org")
+        self.assertEqual(devices.browser_start_url(), "https://search.brave.com/")
+        for value in ("file:///etc/passwd", "http://example.org", "https://example.org:22",
+                      "https://user@example.org", "https://example.org/\n--no-sandbox",
+                      "--no-sandbox", {"url": "https://example.org"}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                devices.browser_start_url(value)
+
     def test_browser_requires_network_namespace(self):
         args = (Path("/opt/brave.com/brave/brave"), self.root / "in", 8, 9, self.root)
         with patch("os.getuid", return_value=0), self.assertRaisesRegex(
@@ -302,7 +314,8 @@ class ImportTests(unittest.TestCase):
             "read_text",
             return_value='{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}',
         ):
-            cmd = devices.web_command(*args)
+            cmd = devices.web_command(*args, "https://example.org/saved-page")
+        self.assertEqual(cmd[-1], "https://example.org/saved-page")
         for setting in (
             "--network=none",
             "--cap-drop=ALL",

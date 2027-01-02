@@ -40,9 +40,15 @@ def smoke(root):
     <script>document.addEventListener('click',e=>{if(e.target.id!='link')document.querySelector('#link').click()})</script></body>"""
     page = "data:text/html," + quote(sample, safe="")
     original = Path(devices.__file__).read_text()
-    assert original.count("https://search.brave.com/") == 1
+    # Test the explicit navigation argument through the container boundary,
+    # substituting an offline fixture only inside the copied browser script.
+    homepage = "https://example.org/saved-page"
+    needle = "            browser_start_url(start_url),"
+    assert original.count(needle) == 1
     script = root / "fixture.py"
-    script.write_text(original.replace("https://search.brave.com/", page))
+    script.write_text(original.replace(
+        needle, f"            {page!r} if start_url == {homepage!r} else browser_start_url(start_url),"
+    ))
     incoming = root / "empty"
     incoming.mkdir()
     fd = os.memfd_create("OMNIS test", os.MFD_CLOEXEC)
@@ -59,7 +65,8 @@ def smoke(root):
         devices, "public_endpoint", offline
     ):
         threading.Thread(target=devices._broker, args=(parent,), daemon=True).start()
-        command = devices.web_command(browser, incoming, fd, channel.fileno(), root)
+        command = devices.web_command(browser, incoming, fd, channel.fileno(), root, homepage)
+        assert command[-1] == homepage
         with subprocess.Popen(
             command,
             pass_fds=(fd, channel.fileno()),

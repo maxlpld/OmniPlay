@@ -1,3 +1,7 @@
+# Linux 0.14.2
+
+The browser navigation tests validate HTTPS startup addresses and the container argument. The offline private Brave test exercises that explicit argument using a local fixture. The browser UI smoke test checks the three saved shortcuts and custom address through the browser API without opening those websites. Locally, the original v0.7.0 update staging and activation code also accepted the built release package and left a separate library intact. A dependency upgrade may still be necessary on older installations.
+
 # Linux 0.14.1
 
 The Switch 2 unit tests cover synthetic NUP routing, invalid headers, exact command arguments, tampered downloads, failed scans and cached engine verification. Run python3 tests/switch2_engine.py on an Ubuntu host with the protection tools and network access. This exercises a synthetic header import and the upstream AppImage help command inside the game sandbox. It does not boot a game. Validate Vulkan rendering, audio, input, saves, isolation and exit on physical hardware with a compatible title before reporting gameplay results.

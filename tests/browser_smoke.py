@@ -49,6 +49,29 @@ with tempfile.TemporaryDirectory() as tmp:
             page.get_by_role("button", name="Close", exact=True).click()
             assert not page.locator("dialog").is_visible()
             page.locator("nav [data-view=import]").click()
+            # No external site is loaded in the UI test. Check the URL sent to the
+            # private-browser API for all saved shortcuts and the custom address.
+            visited = []
+            def capture_browser(route):
+                visited.append(route.request.post_data_json["url"])
+                route.fulfill(json={})
+            page.route("**/api/brave", capture_browser)
+            for website in ("r-ROMs", "Reddit · Emulators", "Axekin"):
+                with page.expect_response("**/api/brave"):
+                    page.get_by_role("button", name=website, exact=True).click()
+                page.wait_for_function("!busy")
+            page.locator("#website-url").fill("https://example.org/test")
+            with page.expect_response("**/api/brave"):
+                page.locator("#website-url").press("Enter")
+            page.wait_for_function("!busy")
+            assert visited == [
+                "https://r-roms.github.io/",
+                "https://www.reddit.com/r/Piracy/wiki/megathread/emulators/",
+                "https://www.axekin.com/",
+                "https://example.org/test",
+            ]
+            page.unroute("**/api/brave")
+            print("PASS saved website shortcuts and custom address", flush=True)
             page.locator("summary").first.click()
             page.locator("#path").fill(str(rom))
             page.get_by_role("button", name="Import file").click()

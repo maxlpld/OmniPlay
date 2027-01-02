@@ -237,10 +237,7 @@ class PrivatePane(QWidget):
                                 ".crdownload"
                             ) and not entry.name.startswith("."):
                                 complete += 1
-                if (
-                    total > 3 << 30
-                    or shutil.disk_usage(browser.folder).free < 512 << 20
-                ):
+                if shutil.disk_usage(browser.folder).free < 512 << 20:
                     raise ValueError
                 self.info.setText(
                     f"Private Brave   ·   {total/1048576:.1f} MiB   ·   {complete} complete   ·   F10 controls"

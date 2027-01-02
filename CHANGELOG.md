@@ -1,3 +1,9 @@
+## Linux 0.14.2
+
+- Saved website shortcuts and a public HTTPS address field in Import. All open within the private Brave sandbox using the existing broker and download checks.
+- Removed the extra 3 GiB browser display limit. Free-space safeguards and segmented antivirus checks still apply.
+- Documented the one-time system dependency setup needed when updating very old installations.
+
 ## Linux 0.14.1
 
 - Experimental Nintendo Switch 2 playback with Eglantine 1.3.0. Choose a complete .nup game and press Play. Initial setup requires internet. No separate Switch 2 keys or firmware import.

@@ -1347,3 +1347,9 @@ dialog.choose-player {
 .import-grid .panel { min-width: 0; overflow-wrap: anywhere; }
 .import-grid input[type="checkbox"] { width: auto; min-height: auto; }
 .import-grid p:empty { display: none; }
+
+.browser-shortcuts .files { grid-template-columns: repeat(auto-fit, minmax(9em, 1fr)); margin: .8em 0; }
+.browser-shortcuts .inputrow { margin: .8em 0; }
+.browser-shortcuts #website-url { min-width: 0; }
+
+.browser-shortcuts .direct-download { margin-top: 1em; }

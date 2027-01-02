@@ -936,13 +936,13 @@ class Console:
             self.lib.save()
         return dict(steam=action)
 
-    def open_browser(self):
+    def open_browser(self, url=None):
         with self.lock:
             if not self.native_ui or self.blocked() or self.uninstall_mode:
                 raise ValueError(
                     "Open Brave in the desktop app after closing games and finishing tasks."
                 )
-            self.browser = PrivateBrowser(self.lib.path)
+            self.browser = PrivateBrowser(self.lib.path, url)
 
     def close_browser(self, check):
         with self.lock:
@@ -1975,7 +1975,7 @@ def handler(console, token):
                 if path == "/api/play":
                     return self.reply(200, console.play(d["id"], bool(d.get("cold")), d.get("player")))
                 if path == "/api/brave":
-                    console.open_browser()
+                    console.open_browser(d.get("url"))
                     return self.reply(200, {})
                 if path in (
                     "/api/system-file",

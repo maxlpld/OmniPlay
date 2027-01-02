@@ -953,12 +953,19 @@ function render() {
       <div class="actions"><button data-import="file">Import file</button><button data-import="folder">Scan folder</button></div>
       <small>${esc(state.inbox)}</small><button data-inbox>Scan inbox</button></div></details>
       <button data-beacon>Add Beacon · included game</button></section>
-      <section class="panel"><h2>Download a game</h2>
-      <p class="muted">Use a trusted HTTPS link for a game you have permission to download. Large games are checked in sections.</p>
+      <section class="panel browser-shortcuts"><h2>Download a game</h2>
+      <p class="muted">Open a saved website or any HTTPS address in private Brave. Only download files you have permission to use.</p>
+      <div class="files" aria-label="Saved websites">
+      <button data-brave="https://r-roms.github.io/">r-ROMs</button>
+      <button data-brave="https://www.reddit.com/r/Piracy/wiki/megathread/emulators/">Reddit · Emulators</button>
+      <button data-brave="https://www.axekin.com/">Axekin</button></div>
+      <div class="inputrow actions"><input aria-label="Website address" id="website-url" placeholder="https://example.org">
+      <button class="primary" data-brave-address>Open page</button><button data-brave>Search the web</button></div>
+      <small class="muted">Shortcuts are not safety endorsements. Finish &amp; check scans completed downloads before import.</small>
+      <details class="direct-download"><summary>Direct game download link</summary>
       <div class="field"><input aria-label="Game download link" type="url" id="url" placeholder="https://example.org/game.gba">
       <details><summary>Verify a checksum</summary><input aria-label="SHA-256" id="sha" placeholder="Optional SHA-256"></details>
-      <button class="primary" data-download>Download and check</button>
-      <button data-brave>Browse in private Brave</button></div><p id="job">${esc(state.job?.message)}</p></section>
+      <button class="primary" data-download>Download and check</button></div></details><p id="job">${esc(state.job?.message)}</p></section>
       <div class="panel" id="review">${review()}</div></div>`;
   } else if (view === "settings") settings();
 }
@@ -1686,8 +1693,10 @@ document.addEventListener(
       openModal(
         `<h2>Remove ${esc(pretty(g))}?</h2><p>${all ? "This permanently deletes the OMNIS copy and every player's dedicated saves and resume points." : "The game copy will be deleted. Every player’s saves will stay on this device."}</p><div class="actions"><button data-cancel-storage>Cancel</button><button class="danger" data-confirm-remove="${g.id}" data-mode="${d.deleteKind}">${all ? "Delete game and saves" : "Delete game only"}</button></div>`,
       );
-    } else if (d.brave !== undefined) {
-      await api("brave", {});
+    } else if (d.brave !== undefined || d.braveAddress !== undefined) {
+      const url = d.braveAddress !== undefined ? $("#website-url").value.trim() : d.brave;
+      if (d.braveAddress !== undefined && !url) throw Error("Enter a website address.");
+      await api("brave", { url });
       toast("Starting private Brave…");
     } else if (d.recheck) await beginImport("recheck", { id: d.recheck });
     else if (d.refreshCover) {
@@ -1886,7 +1895,7 @@ document.addEventListener(
     } else if (d.play) await play(d.play);
     else if (d.getLink !== undefined) {
       go("import");
-      $("#url").focus();
+      $("#website-url").focus();
     } else if (d.setup !== undefined) await consoleFiles(d.setup);
     else if (d.setupDone !== undefined) closeModal();
     else if (d.setupBack !== undefined) await consoleFiles(setupSystem, setupRetry);
@@ -2027,6 +2036,11 @@ function back() {
 }
 let keys = new Set();
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.id === "website-url") {
+    e.preventDefault();
+    $("[data-brave-address]")?.click();
+    return;
+  }
   if (capturing) {
     e.preventDefault();
     if (!e.repeat) bindKey(e);

@@ -1028,7 +1028,35 @@ def _virtual_display(frame_fd, program):
         server.wait(timeout=3)
 
 
-def browser_child(fd, channel):
+def browser_start_url(value=None):
+    """Validate a navigation target without visiting it on the host."""
+    from urllib.parse import urlsplit
+
+    if value is None or value == "":
+        return "https://search.brave.com/"
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ValueError("Enter a valid HTTPS webpage.")
+    value = value.strip()
+    if not value:
+        return browser_start_url()
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "\\" in value:
+        raise ValueError("Enter a valid HTTPS webpage.")
+    if "://" not in value:
+        value = "https://" + value
+    try:
+        u = urlsplit(value)
+        if (u.scheme != "https" or not u.hostname or "." not in u.hostname
+                or u.username is not None or u.password is not None
+                or u.port not in (None, 443) or not u.netloc.isascii()
+                or not re.fullmatch(r"[a-zA-Z0-9.-]+", u.hostname)):
+            raise ValueError
+    except ValueError:
+        raise ValueError("Choose a public HTTPS webpage on port 443.") from None
+    # The existing CONNECT broker checks the resolved address on every connection.
+    return value
+
+
+def browser_child(fd, channel, start_url=None):
     import resource, shutil
 
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -1091,7 +1119,7 @@ def browser_child(fd, channel):
             "--proxy-bypass-list=<-loopback>",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--password-store=basic",
-            "https://search.brave.com/",
+            browser_start_url(start_url),
         ],
     )
 
@@ -1106,8 +1134,10 @@ def web_env():
     )
 
 
-def web_command(executable, folder, frame, channel, work):
+def web_command(executable, folder, frame, channel, work, start_url=None):
     """Use a rootless container with a separate UID map for Chromium."""
+    if start_url:
+        start_url = browser_start_url(start_url)
     if os.getuid() == 0 or not Path("/usr/bin/podman").is_file():
         raise ValueError("Brave needs rootless Podman. Run the latest OMNIS installer.")
     work = Path(work)
@@ -1214,6 +1244,8 @@ def web_command(executable, folder, frame, channel, work):
         str(frame),
         str(channel),
     ]
+    if start_url:
+        args.append(start_url)
     return args
 
 
@@ -1242,8 +1274,10 @@ def spawn_session(command, **kwargs):
 
 
 class PrivateBrowser:
-    def __init__(self, root):
+    def __init__(self, root, start_url=None):
         import fcntl
+
+        start_url = browser_start_url(start_url)
 
         executable = Path("/opt/brave.com/brave/brave")
         if not executable.is_file():
@@ -1279,6 +1313,7 @@ class PrivateBrowser:
                     self.frame,
                     remote.fileno(),
                     self.container.name,
+                    start_url,
                 )
                 self.proc = spawn_session(
                     args,
@@ -1313,12 +1348,12 @@ class PrivateBrowser:
 if __name__ == "__main__":
     try:
         engine, pid, *coords = sys.argv[1:]
-        coords = list(map(int, coords))
         if engine == "brave":
-            browser_child(int(pid), coords[0])
+            browser_child(int(pid), int(coords[0]), coords[1] if len(coords) > 1 else None)
         elif engine == "host":
-            host_game(int(pid), coords[0])
+            host_game(int(pid), int(coords[0]))
         else:
+            coords = list(map(int, coords))
             place(
                 engine, int(pid), [coords[i : i + 4] for i in range(0, len(coords), 4)]
             )
