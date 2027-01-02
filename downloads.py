@@ -185,7 +185,9 @@ if __name__ == "__main__":
 SCANNER = Path("/usr/bin/clamscan")
 YARA = Path("/usr/bin/yara")
 DATABASE = Path("/var/lib/clamav")
-SCAN_LIMIT = 1800 << 20
+# Per-worker budget, independent of title size. Adjacent reads overlap.
+SCAN_BLOCK = 1024 << 20
+OVERLAP = 1 << 20
 
 
 def worker(path, action, out, limit):
@@ -298,48 +300,61 @@ def _scan(path):
     )
 
 
-def _clam(path, job):
+def _clam(path, job, progress=""):
     """Return a warning on any detection, missing coverage or scanner failure."""
-    job["message"] = "Checking with ClamAV…"
+    job["message"] = progress + " · ClamAV" if progress else "Checking with ClamAV…"
     if not SCANNER.is_file() or not DATABASE.is_dir():
         return "ClamAV or its signatures are missing. Run the latest OMNIS installer."
     try:
         length = path.stat().st_size
         if not length:
             return "Empty file."
-        block = SCAN_LIMIT
-        if length <= block:
-            return _scan(path)
-        # ClamAV cannot inspect the whole container beyond its size limit.
-        with path.open("rb") as src, tempfile.TemporaryDirectory() as work:
-            part = Path(work) / "part"
-            for offset in range(0, length, block):
-                job["message"] = f"ClamAV · checking large file {100*offset//length}%"
-                src.seek(max(0, offset - 65536))
-                with part.open("wb") as out:
-                    while src.tell() < min(length, offset + block):
-                        data = src.read(
-                            min(
-                                4 << 20,
-                                length - src.tell(),
-                                offset + block - src.tell(),
-                            )
-                        )
-                        if not data:
-                            raise ValueError("Truncated input.")
-                        out.write(data)
-                warning = _scan(part)
-                if warning:
-                    return warning
-        return "Limited scan. ClamAV checked overlapping sections but cannot verify the whole container."
+        return _scan(path)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         return "Scan incomplete. " + str(exc)
 
 
 def scan(path, job):
-    warnings = [_clam(path, job)]
+    """Run content checks over every byte. File type is a whole-file property."""
+    try:
+        before = path.stat()
+        if before.st_size <= SCAN_BLOCK:
+            return _checks(path, job)
+        with tempfile.TemporaryDirectory(prefix="omnis-scan-") as work, path.open("rb") as src:
+            part = Path(work) / "segment"
+            if shutil.disk_usage(work).free < SCAN_BLOCK + OVERLAP + (32 << 20):
+                return "Not enough temporary space for scanning. Free 1.1 GiB and retry."
+            total = before.st_size
+            for offset in range(0, total, SCAN_BLOCK):
+                start, end = max(0, offset - OVERLAP), min(offset + SCAN_BLOCK, total)
+                label = f"Scanning game · {100 * offset // total}%"
+                job["message"] = label
+                src.seek(start)
+                with part.open("wb") as out:
+                    while src.tell() < end:
+                        data = src.read(min(4 << 20, end - src.tell()))
+                        if not data:
+                            return "File shortened during scanning."
+                        out.write(data)
+                warning = _checks(part, job, segment=True, progress=label)
+                if warning:
+                    return warning
+            result = _checks(path, job, mime_only=True)
+            after = path.stat()
+            if (not os.path.samestat(before, after) or before.st_size != after.st_size
+                    or before.st_ctime_ns != after.st_ctime_ns):
+                return "File changed during scanning."
+            return result
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        return "Scan incomplete. " + str(exc)
+
+
+def _checks(path, job, *, segment=False, mime_only=False, progress=""):
+    warnings = [] if mime_only else [_clam(path, job, progress)]
     for action, label in (("yara", "YARA"), ("mime", "File type")):
-        job["message"] = "Checking · " + label
+        if (segment and action == "mime") or (mime_only and action == "yara"):
+            continue
+        job["message"] = (progress or "Checking") + " · " + label
         try:
             with tempfile.TemporaryFile() as output:
                 status, error = worker(path, action, output, 1 << 20)
@@ -396,7 +411,7 @@ def scan(path, job):
         except (OSError, ValueError, subprocess.SubprocessError):
             warnings.append(label + " check incomplete.")
     report = " ".join(x for x in warnings if x)
-    return Detection(report) if isinstance(warnings[0], Detection) else report
+    return Detection(report) if warnings and isinstance(warnings[0], Detection) else report
 
 
 class PublicHTTPS(http.client.HTTPSConnection):
@@ -460,16 +475,16 @@ def fetch(url, root, expected, status):
             ).lower().startswith("text/"):
                 raise ValueError("Expected a game file. HTTP " + str(response.status))
             total = response.length
-            limit = min(SCAN_LIMIT, shutil.disk_usage(root).free - 512 * 1024**2)
+            limit = shutil.disk_usage(root).free - (512 << 20)
             if (total or 0) > limit:
-                raise ValueError("Insufficient space or file exceeds 1800 MiB.")
+                raise ValueError("Insufficient space for this download.")
             digest = hashlib.sha256()
             size = 0
             with tempfile.NamedTemporaryFile(dir=root, prefix=".partial-") as tmp:
                 while data := response.read(1024**2):
                     size += len(data)
                     if size > limit:
-                        raise ValueError("Download too large.")
+                        raise ValueError("Insufficient space for this download.")
                     tmp.write(data)
                     digest.update(data)
                     status["message"] = f"{size/1048576:.1f} MiB received" + (

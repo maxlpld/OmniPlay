@@ -1,3 +1,9 @@
+## Linux 0.12.0
+
+- Large game imports, HTTPS downloads and playback now use overlapping scans. Private Brave calculates its download budget from free space.
+- DuckStation gets a scanned OpenBIOS fallback. Existing personal PS1 and PS2 BIOS files can be reused across sandbox profiles. See README for the search paths.
+- Scanner errors and detections still block launch. Segmented scanning has limited whole-container visibility. Archive expansion safeguards remain active.
+
 ## Linux 0.11.1
 
 - Mount ClamAV verification certificates read-only inside the scanner so current signatures can load.

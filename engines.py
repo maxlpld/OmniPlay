@@ -98,7 +98,7 @@ ENGINES = {
         "org.duckstation.DuckStation",
         ["-batch", "-fullscreen", "--", "{rom}"],
         [],
-        "PS1 · BIOS may be needed",
+        "PS1 · OpenBIOS included for DuckStation",
     ),
     "pcsx2": (
         "PCSX2",

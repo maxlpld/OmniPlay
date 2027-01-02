@@ -216,3 +216,83 @@ def smoke():
 
 if __name__ == "__main__":
     setup(Path.home() / ".local/share/omniplay")
+
+
+# Release builds embed this payload so older, fixed-file updaters also receive it.
+OPENBIOS_DATA = b""
+OPENBIOS_SHA256 = "930eacd7526c93919f0f65c190b38d5447b79122b774b2a857edff735b599f09"
+
+
+def openbios():
+    import zlib
+    data = (zlib.decompress(base64.b64decode(OPENBIOS_DATA, validate=True))
+            if OPENBIOS_DATA else (Path(__file__).parent / "bios/openbios.bin").read_bytes())
+    if len(data) != 524288 or hashlib.sha256(data).hexdigest() != OPENBIOS_SHA256:
+        raise ValueError("OpenBIOS integrity check failed.")
+    return data
+
+
+def verify_openbios():
+    import downloads
+    with tempfile.TemporaryDirectory() as work:
+        image = Path(work) / "openbios.bin"
+        image.write_bytes(openbios())
+        warning = downloads.scan(image, {})
+        if warning:
+            raise ValueError("OpenBIOS blocked · " + warning)
+
+
+def prepare_bios(key, mode, base, library, job):
+    """Populate only the selected sandbox. Never overwrite the owner's BIOS."""
+    import downloads
+    ps1 = key == "duckstation"
+    kind = "PS1" if ps1 else "PS2"
+    app = ENGINES[key][2]
+    sub = Path("data/duckstation/bios" if ps1 else "config/PCSX2/bios")
+    profiles = Path("engines/profiles")
+    target = base / profiles / (key if mode == "native" else app) / sub
+    if target.resolve() != target:
+        raise ValueError("Unsafe BIOS path.")
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    sizes = {524288} if ps1 else {4 << 20, 8 << 20}
+    home = Path.home()
+
+    def candidates(folder):
+        if folder.is_dir() and folder.resolve() == folder:
+            for p in sorted(folder.iterdir()):
+                if (p.suffix.lower() in (".bin", ".rom", ".bios") and not p.is_symlink()
+                        and p.is_file() and p.stat().st_size in sizes):
+                    yield p
+
+    def check(p):
+        warning = downloads.scan(p, job)
+        if warning:
+            raise ValueError(kind + " BIOS blocked · " + warning)
+
+    existing = list(candidates(target))
+    if existing:
+        for p in existing:
+            check(p)
+        return
+    sources = [
+        home / "Games/OmniPlay/BIOS" / kind,
+        library / profiles / app / sub,
+        library / profiles / key / sub,
+        home / ".var/app" / app / sub,
+        home / (".local/share/duckstation/bios" if ps1 else ".config/PCSX2/bios"),
+    ]
+    source = next((p for folder in sources for p in candidates(folder)), None)
+    if not source and not ps1:
+        raise ValueError("PS2 needs your own BIOS. Put it in ~/Games/OmniPlay/BIOS/PS2 and press Play again.")
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        staged = Path(tmp) / "bios.bin"
+        if source:
+            with source.open("rb") as f:
+                data = f.read(max(sizes) + 1)
+            if len(data) not in sizes:
+                raise ValueError("BIOS file changed.")
+        else:
+            data = openbios()
+        staged.write_bytes(data)
+        check(staged)
+        os.link(staged, target / (source.name if source else "openbios.bin"))

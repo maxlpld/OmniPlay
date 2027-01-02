@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import hashlib, zipfile, re, tempfile, base64, platform, sys
-import managed
+import managed, provision, zlib
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = "VERSION omniplay.py engines.py downloads.py platforms.py managed.py provision.py updates.py shell.py devices.py web/app.js web/index.html web/style.css extras/Beacon.gba LICENSE licenses/NX2Apple.txt README.md CHANGELOG.md".split()
@@ -30,7 +30,14 @@ def build():
             "tests/" + p.name for p in (ROOT / "tests").glob("*.py")
         ):
             entry = f"OmniPlay-{version}/" + name
-            if name == "managed.py":
+            if name == "provision.py":
+                text = (ROOT / name).read_text()
+                image = base64.b64encode(zlib.compress(provision.openbios(), 9))
+                text, count = re.subn(r"^OPENBIOS_DATA = .*?$", "OPENBIOS_DATA = " + repr(image), text, flags=re.M)
+                if count != 1:
+                    raise RuntimeError("Missing BIOS payload slot")
+                z.writestr(entry, text)
+            elif name == "managed.py":
                 text = (ROOT / name).read_text()
                 text, count = re.subn(
                     r"^BUNDLED_BRIDGE = .*?$",

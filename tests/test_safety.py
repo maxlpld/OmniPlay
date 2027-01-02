@@ -207,21 +207,77 @@ class ImportTests(unittest.TestCase):
         with patch("downloads.scan", return_value=""):
             self.assertIn("checksum changed", self.c.recheck(game))
 
-    def test_download_size_limit_is_checked_before_extraction(self):
+    def test_large_extracted_game_uses_regular_scan_gate(self):
         temp = tempfile.TemporaryDirectory(dir=self.c.lib.path)
         source = Path(temp.name) / "Sample.zip"
         source.write_bytes(b"fixture")
-        entry = (0, "Sample.nds", downloads.SCAN_LIMIT + 1)
+        entry = (0, "Sample.iso", 8 << 30)
         with patch.object(self.c, "ask", return_value=source.name), patch(
             "downloads.scan", return_value=""
         ), patch("downloads.inspect_archive", return_value=(entry, 1)), patch(
-            "downloads.extract"
+            "downloads.extract", side_effect=ValueError("test extraction stopped")
         ) as extract:
             self.c.start_import("brave", {}, temp)
             job = self.await_job()
-        self.assertIn("1800 MiB", job["message"])
-        extract.assert_not_called()
+        extract.assert_called_once()
+        self.assertIn("test extraction stopped", job["message"])
         self.assertFalse(source.exists())
+
+    def test_segments_and_overlap(self):
+        self.p.write_bytes(bytes(range(150)))
+        for marker in (None, bytes(range(60, 70)), bytes(range(140, 150))):
+            seen = []
+            def worker(path, action, out, limit):
+                data = path.read_bytes()
+                if action == "scan":
+                    seen.append(data)
+                    out.write(b"/input: OK")
+                if action == "yara" and marker and marker in data:
+                    out.write(b"Antivirus_test_marker /input")
+                if action == "mime":
+                    self.assertEqual(path, self.p)
+                    out.write(b"application/octet-stream")
+                return 0, ""
+            with patch.multiple(downloads, SCAN_BLOCK=64, OVERLAP=12,
+                                SCANNER=self.p, DATABASE=self.root, worker=worker):
+                warning = downloads.scan(self.p, {})
+            if marker:
+                self.assertIn("YARA flagged", warning)
+            else:
+                self.assertFalse(warning)
+                self.assertEqual(seen, [bytes(range(64)), bytes(range(52,128)), bytes(range(116,150))])
+
+    def test_incomplete_chunk_blocks(self):
+        with patch.multiple(downloads, SCAN_BLOCK=4, OVERLAP=2), patch(
+            "downloads._checks", side_effect=["", "Scan incomplete."]):
+            self.assertIn("incomplete", downloads.scan(self.p, {}))
+
+    def test_automatic_bios_and_user_files(self):
+        from provision import prepare_bios, openbios
+        root = self.c.lib.path
+        with patch("downloads.scan", return_value="") as scanner:
+            prepare_bios("duckstation", "private", root, root, {})
+            image = root / "engines/profiles/org.duckstation.DuckStation/data/duckstation/bios/openbios.bin"
+            self.assertEqual(image.read_bytes(), openbios())
+            image.write_bytes(b"x" * 524288)
+            prepare_bios("duckstation", "private", root, root, {})
+            self.assertEqual(image.read_bytes(), b"x" * 524288)
+            with self.assertRaisesRegex(ValueError, "PS2 needs"):
+                prepare_bios("pcsx2", "native", root, root, {})
+            original = self.c.inbox / "BIOS/PS2/console.bin"
+            original.parent.mkdir(parents=True)
+            original.write_bytes(bytes(4 << 20))
+            prepare_bios("pcsx2", "native", root, root, {})
+            self.assertTrue((root / "engines/profiles/pcsx2/config/PCSX2/bios/console.bin").exists())
+            self.assertEqual(scanner.call_count, 3)
+            self.assertFalse(self.c.lib.scan(self.c.inbox, "auto", self.c.ingest)["ambiguous"])
+
+    def test_bios_failure_does_not_install(self):
+        from provision import prepare_bios
+        root = self.c.lib.path
+        with patch("downloads.scan", return_value="detected"), self.assertRaisesRegex(ValueError, "blocked"):
+            prepare_bios("duckstation", "private", root, root, {})
+        self.assertFalse(list(root.rglob("*.bin")))
 
     def test_browser_accepts_only_regular_complete_entries(self):
         folder = self.root / "incoming"

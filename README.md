@@ -65,7 +65,13 @@ Setup installs RetroArch and available native cores from APT, then the private F
 | PS4 | shadPS4, experimental |
 | Original Xbox | xemu |
 
-Games, BIOS, keys and proprietary firmware are not included. Standalone emulators own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5, Switch 2 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
+### Automatic BIOS setup
+
+DuckStation receives [PCSX-Redux OpenBIOS](https://github.com/RetroPortingToolKit/psxrecomp/tree/9a3c0c93dfff0091a33f99d3e39b04c52f48233e/bios) when the selected profile has no PS1 BIOS and no compatible local image is found. The build pins the 512 KiB image by SHA-256. See LICENSE for notices. Compatibility varies by game.
+
+OMNIS checks existing per-game and shared emulator folders, including the usual DuckStation and PCSX2 Linux and Flatpak folders. You can also put a personal BIOS in `~/Games/OmniPlay/BIOS/PS1` or `~/Games/OmniPlay/BIOS/PS2` once. Use a .bin, .rom or .bios file. OMNIS checks size, scans before use and copies into empty sandbox profiles without changing existing BIOS files. Size alone cannot validate BIOS compatibility. Custom executables and legacy external Flatpak profiles handle their own setup.
+
+Commercial games, proprietary firmware and keys are not included. Standalone emulators own the game window and may show a first-run wizard or require controller mapping. No automatic Xbox 360 package is configured. Xbox One, Series, PS5, Switch 2 and Vita have library entries only. These are Linux alpha builds. Check the [test report](TESTING.md) for what was exercised.
 
 ## Home and controls
 
@@ -141,7 +147,7 @@ Open **Settings → Security & Brave → Open private Brave** in the Linux deskt
 
 1. Browse to a trusted HTTPS site. A connection broker allows public IPv4 destinations on port 443. Some sites will not work. Your public IP remains visible. Avoid logins and sensitive information.
 2. After downloading, choose **Finish & check** or press F10 to focus the controls. The browser stops before file selection. Choose one completed game or single-game archive. OMNIS discards the other temporary downloads. **Discard & close** discards everything in the session. A crash may leave temporary files on disk.
-3. OMNIS checks both archives and extracted files. Browser and direct downloads with alerts, extra archive members or incomplete coverage are blocked. The full-scan limit is 1800 MiB per file, including the extracted game. Passing a scan cannot establish that a download is harmless.
+3. OMNIS checks both archives and extracted files. Browser and direct downloads with alerts, extra archive members or incomplete coverage are blocked. Large downloads require enough free space for staging, the installed copy and any extracted game. Passing a scan cannot establish that a download is harmless.
 
 OMNIS uses the system Brave binary at `/opt/brave.com/brave/brave` if present. Keep it updated through APT. Otherwise the installer verifies the [Brave Linux](https://brave.com/linux/) signing key, signed package index and package checksum and extracts a private copy without adding an APT source. Rerun the installer regularly to update that copy. The private browser requires refresh after 30 days.
 
@@ -149,7 +155,7 @@ OMNIS uses the system Brave binary at `/opt/brave.com/brave/brave` if present. K
 
 Choose **+ → Choose game** and select a game or an archive containing one complete game. ZIP, 7z, RAR, tar, tar.gz, tar.bz2 and tar.xz are supported when libarchive can read them. Archive folders are flattened. The importer streams only the selected game to private staging, never runs archive contents, and rejects additional files. It refuses links, unsafe paths, encrypted entries, ambiguous collections and archives exceeding expansion or entry limits. Keep the original media for split images and sets with multiple tracks.
 
-ClamAV checks local signatures, YARA runs a small set of bundled rules for common executable and script patterns, and file identifies suspicious content types. These checks cover new imports, folder scans, Beacon, linked tracks, copied sidecars and older games moved with **Copy to OMNIS**. Archives and extracted games are checked separately. Files over 1800 MiB cannot pass full verification. This also blocks playback of previously imported large images. Use **Library → game → Check files** to rescan an earlier entry. A failed rescan blocks playback. A matching SHA-256 confirms the stored bytes match the recorded copy. It cannot certify the original.
+ClamAV checks local signatures, YARA runs a small set of bundled rules for common executable and script patterns, and file identifies suspicious content types. These checks cover new imports, folder scans, Beacon, linked tracks, copied sidecars and older games moved with **Copy to OMNIS**. Archives and extracted games are checked separately. Large titles use 1 GiB sections with 1 MiB overlap for ClamAV and YARA. File type is checked on the original stream. Allow about 1.1 GiB of temporary space. Segmented scans can miss whole-file signatures or structures that span sections. Archive extraction retains its 128 GiB expansion and ratio safeguards. Use **Library → game → Check files** to rescan an earlier entry. A failed rescan blocks playback. A matching SHA-256 confirms the stored bytes match the recorded copy. It cannot certify the original.
 
 - Every emulated launch checks the game and companion files again. Warnings, stale databases, scan limits and missing tools block playback. There is no override. New cover and portrait imports also pass through the scanner.
 - Failed imports discard private staging and download folders. A positive ClamAV signature on a registered stored game triggers removal of the managed copy and retention of progress. Heuristics and errors block without purging stored data. External originals and linked games remain untouched. Remove suspicious external files separately. Steam runs outside these checks.

@@ -21,7 +21,7 @@ from engines import (
 ROOT = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text().strip()
 from updates import Updates
-from provision import Provision
+from provision import Provision, prepare_bios
 from devices import bluetooth, browse, confined_player, PrivateBrowser, spawn_session
 import managed, downloads, engines
 import platforms as play_settings
@@ -207,6 +207,7 @@ class Library:
                 d
                 for d in dirs
                 if not d.startswith(".")
+                and (Path(base) / d) != Path.home() / "Games/OmniPlay/BIOS"
                 and not (Path(base) / d).is_symlink()
                 and (Path(base) / d) != self.path
             )
@@ -406,10 +407,8 @@ class Console:
             raise ValueError("Only complete, single-file downloads are supported.")
         if source.is_relative_to(self.lib.path) and not quarantine:
             raise ValueError("Choose the original game outside OMNIS storage.")
-        if not snapshot[2] or snapshot[2] > 128 << 30:
-            raise ValueError("Empty file or game larger than 128 GiB.")
-        if quarantine and snapshot[2] > downloads.SCAN_LIMIT:
-            raise ValueError("Download exceeds the 1800 MiB scan limit.")
+        if not snapshot[2]:
+            raise ValueError("Empty file.")
         if store and (store.get("source") or not can_copy(source)):
             raise ValueError("This game cannot be copied individually.")
         with self.lock:
@@ -453,10 +452,6 @@ class Console:
                 self.job["message"] = "Inspecting archive…"
                 try:
                     entry, count = downloads.inspect_archive(container)
-                    if quarantine and entry[2] > downloads.SCAN_LIMIT:
-                        raise ValueError(
-                            "Extracted game exceeds the 1800 MiB scan limit."
-                        )
                     if (
                         not can_copy(folder / entry[1])
                         or not downloads.valid_name(entry[1])
@@ -1434,6 +1429,12 @@ class Console:
                     time.sleep(.2)
                 if self.provision.info["failed"]:
                     raise ValueError("Could not install " + ENGINES[key][0] + ". Check your connection and press Play to retry.")
+            if key in ("duckstation", "pcsx2") and self.route(g, available) == "standalone":
+                _, mode = resolve(key, self.lib.db["overrides"], flatpaks(), self.private_apps())
+                isolated = player != "owner" or not g.get("legacy")
+                if mode in ("native", "private") or (isolated and mode == "flatpak"):
+                    base = managed.folder(self.lib.path, g, player) / "standalone" if isolated else self.lib.path
+                    prepare_bios(key, mode, base, self.lib.path, self.job)
             with self.lock:
                 self.job["running"] = False
                 return self._launch(gid, cold, player)

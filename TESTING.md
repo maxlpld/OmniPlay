@@ -1,3 +1,7 @@
+# Linux 0.12.0
+
+Run python3 tests/large_game.py with current ClamAV signatures, Bubblewrap, YARA, file and at least 8 GiB free. It scans the bundled OpenBIOS, imports a 3074 MiB synthetic disc through download staging and verifies a final-section test marker blocks recheck. The unit suite also covers overlapping boundaries, scan failures and BIOS profile isolation. This does not certify commercial game compatibility or emulator firmware setup on physical hardware.
+
 # Linux 0.11.1
 
 Run the unit suite, node tests/arcade.cjs, node --check web/app.js and python3 package.py. The arcade test uses a recording canvas and synthetic keyboard and gamepad inputs. Unit tests cover blocked imports, temporary cleanup, scanner classification, linked files, retention and recovery. Synthetic reports do not measure antivirus effectiveness.

@@ -1023,10 +1023,12 @@ def _virtual_display(frame_fd, program):
 
 
 def browser_child(fd, channel):
-    import resource
+    import resource, shutil
 
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (3 << 30, 3 << 30))
+    free = shutil.disk_usage("/home/player/Downloads").free
+    budget = max(0, free - (512 << 20))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (budget, budget))
     Path("/tmp/runtime").mkdir(mode=0o700)
     Path("/tmp/.X11-unix").mkdir(mode=0o700)
     profile = Path("/tmp/profile/Default")

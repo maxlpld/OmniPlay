@@ -95,7 +95,7 @@ for attempt in range(31):
     time.sleep(10)
 CHECK
 echo "Checking GBA playback in a disposable session…"
-/usr/bin/python3 -c 'from provision import smoke; smoke()'
+/usr/bin/python3 -c 'from provision import smoke, verify_openbios; verify_openbios(); smoke()'
 bash install.sh "$@"
 touch "$HOME/.local/share/omniplay-app/.provision"
 if [[ $launch == true ]]; then
